@@ -20,9 +20,9 @@ import {
 } from "./CharacterRig";
 
 export const RIGS: Record<string, RigOptions> = {
-  player: { scale: 1, skin: 0xc79a7a, armor: 0x5b5f66, cloth: 0x3d2f2a, metal: 0xc9ccd2, cape: 0x2a3550, hood: true, weapon: "longsword" },
-  "hollow-thrall": { scale: 0.98, skin: 0x6f7a62, armor: 0x4a4038, cloth: 0x2c2a24, metal: 0x7a5a3a, eyeGlow: 0x9fe0ff, hunched: true, weapon: "rustblade" },
-  "forgotten-king": { scale: 1.9, skin: 0x8a8578, armor: 0x3a3a40, cloth: 0x4a1c1c, metal: 0x9aa0a8, cape: 0x5a1414, crown: true, eyeGlow: 0xffb050, weapon: "greatsword" },
+  player: { scale: 1, skin: 0xc99a7c, armor: 0x9ea3ab, cloth: 0x4a3a30, metal: 0xd6d9de, cape: 0x2c3a5a, hood: true, weapon: "longsword" },
+  "hollow-thrall": { scale: 0.98, skin: 0x7d8670, armor: 0x5a4a3c, cloth: 0x3a352c, metal: 0x8a5a3a, eyeGlow: 0x9fe0ff, hunched: true, weapon: "rustblade" },
+  "forgotten-king": { scale: 1.9, skin: 0x8a8578, armor: 0x55565e, cloth: 0x3a2a24, metal: 0xa8adb5, cape: 0x6a1616, crown: true, eyeGlow: 0xffb050, weapon: "greatsword" },
 };
 
 /** Ties one simulated actor to its rig and turns the actor's state into a pose every frame. */
@@ -49,6 +49,8 @@ export class ActorView {
 
     if (a.faction === "player") this.updatePlayer(a as Player, dt);
     else this.updateEnemy(a as Enemy, dt);
+    const v = (a as Player | Enemy).moveVelocity;
+    this.rig.capeSway(Math.hypot(v.x, v.z), this.time);
   }
 
   private attackPose(moveId: string, phase: string, t: number): { pose: Pose; rate: number } {

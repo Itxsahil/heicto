@@ -1,4 +1,8 @@
 import {
+  LatheGeometry,
+  MeshBasicMaterial,
+  TorusGeometry,
+  Vector2,
   BoxGeometry,
   CapsuleGeometry,
   Color,
@@ -15,6 +19,7 @@ import {
   type Material,
 } from "three";
 import { clamp, damp, lerp } from "../core/math";
+import { clothMaps, leatherMaps, metalMaps, skinMaps } from "./textures";
 
 export interface RigOptions {
   scale: number;
@@ -140,7 +145,10 @@ export const DRINK_POSE = P({ shoulderL: [-2.3, 0, -0.35], elbowL: -2.0, headPit
 export const KNEEL_POSE = P({ bodyY: -0.55, hipR: -1.5, kneeR: 1.6, hipL: 0.2, kneeL: 1.9, torsoPitch: 0.25, headPitch: 0.45, shoulderR: [-0.9, 0, -0.1], elbowR: -0.2, wristR: 0.2, shoulderL: [-0.6, 0, 0.1] });
 export const ROAR_POSE = P({ torsoPitch: -0.5, headPitch: -0.6, shoulderR: [-0.6, 0, -1.4], shoulderL: [-0.6, 0, 1.4], elbowR: -0.3, elbowL: -0.3, bodyY: -0.1 });
 
-/** A low-poly humanoid made of simple shapes, animated procedurally. */
+/**
+ * A humanoid built from shaped parts (lathed torso, layered plate armour, cloth, leather) with
+ * generated PBR textures, animated procedurally by joint angles.
+ */
 export class CharacterRig {
   readonly root = new Group();
   readonly body = new Group();
@@ -162,6 +170,7 @@ export class CharacterRig {
   readonly materials: MeshStandardMaterial[] = [];
   readonly weaponMaterial: MeshStandardMaterial;
   readonly eyeMaterial: MeshStandardMaterial | null = null;
+  private cape: Group | null = null;
 
   pose: Pose = neutralPose();
   private flash = 0;
@@ -169,25 +178,32 @@ export class CharacterRig {
 
   constructor(readonly opts: RigOptions) {
     const s = opts.scale;
-    const mat = (color: number, rough = 0.85, metal = 0): MeshStandardMaterial => {
-      const m = new MeshStandardMaterial({ color, roughness: rough, metalness: metal, flatShading: true });
+    const metal = metalMaps();
+    const cloth = clothMaps();
+    const leather = leatherMaps();
+    const skinTex = skinMaps();
+    const track = <T extends MeshStandardMaterial>(m: T): T => {
       this.materials.push(m);
       return m;
     };
-    const skin = mat(opts.skin);
-    const armor = mat(opts.armor, 0.55, 0.45);
-    const cloth = mat(opts.cloth);
-    this.weaponMaterial = new MeshStandardMaterial({ color: opts.metal, roughness: 0.35, metalness: 0.8, flatShading: true, emissive: new Color(0x000000) });
-    this.materials.push(this.weaponMaterial);
+    const skin = track(new MeshStandardMaterial({ color: opts.skin, map: skinTex.map, normalMap: skinTex.normalMap, roughness: 0.62 }));
+    const armor = track(
+      new MeshStandardMaterial({ color: opts.armor, map: metal.map, normalMap: metal.normalMap, roughnessMap: metal.roughnessMap, metalness: 0.85, roughness: 1, envMapIntensity: 1.2 }),
+    );
+    const clothMat = track(new MeshStandardMaterial({ color: opts.cloth, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide }));
+    const leatherMat = track(new MeshStandardMaterial({ color: 0x4a3322, map: leather.map, normalMap: leather.normalMap, roughnessMap: leather.roughnessMap, roughness: 1 }));
+    this.weaponMaterial = track(
+      new MeshStandardMaterial({ color: opts.metal, map: metal.map, normalMap: metal.normalMap, roughnessMap: metal.roughnessMap, metalness: 0.95, roughness: 1, emissive: new Color(0x000000) }),
+    );
 
     const add = (parent: Group, geo: ConstructorParameters<typeof Mesh>[0], m: Material, x = 0, y = 0, z = 0) => {
       const mesh = new Mesh(geo, m);
       mesh.position.set(x, y, z);
       mesh.castShadow = true;
-      mesh.receiveShadow = false;
       parent.add(mesh);
       return mesh;
     };
+    const thin = opts.hunched ? 0.78 : 1;
 
     // The body pivots at its centre of mass so rolls and falls look right.
     this.bodyCenter = 0.92;
@@ -196,98 +212,192 @@ export class CharacterRig {
     this.body.add(this.hips);
     this.hips.position.y = 0.03;
 
-    add(this.hips, new BoxGeometry(0.34, 0.2, 0.22), cloth);
-    // Tabard/skirt.
-    add(this.hips, new CylinderGeometry(0.2, 0.28, 0.34, 6, 1, true), cloth, 0, -0.18, 0).material = cloth;
+    // Pelvis and tunic skirt.
+    add(this.hips, new SphereGeometry(0.17, 16, 10).scale(1.05 * thin, 0.7, 0.8), clothMat);
+    const skirt = add(this.hips, new CylinderGeometry(0.19 * thin, 0.3, 0.42, 16, 2, true), clothMat, 0, -0.2, 0);
+    skirt.scale.z = 0.85;
+    // Belt with buckle.
+    add(this.hips, new TorusGeometry(0.19 * thin, 0.028, 6, 24).rotateX(Math.PI / 2).scale(1, 1, 0.82), leatherMat, 0, 0.06, 0);
+    add(this.hips, new BoxGeometry(0.06, 0.05, 0.02), armor, 0, 0.06, 0.16);
+    if (!opts.hunched) {
+      // Tassets: small plates hanging from the belt.
+      for (const x of [-0.13, 0.13]) {
+        const plate = add(this.hips, new BoxGeometry(0.14, 0.18, 0.02), armor, x, -0.06, 0.15);
+        plate.rotation.x = 0.15;
+      }
+    }
 
     this.hips.add(this.torso);
     this.torso.position.y = 0.08;
-    add(this.torso, new BoxGeometry(0.42, 0.5, 0.25), armor, 0, 0.3, 0);
-    add(this.torso, new BoxGeometry(0.36, 0.2, 0.27), cloth, 0, 0.08, 0);
-    // Pauldrons.
-    add(this.torso, new SphereGeometry(0.11, 6, 4), armor, 0.25, 0.52, 0);
-    add(this.torso, new SphereGeometry(0.11, 6, 4), armor, -0.25, 0.52, 0);
+    // Lathed torso: narrow waist widening to the chest, flattened front to back.
+    const torsoProfile = [
+      new Vector2(0.15 * thin, 0),
+      new Vector2(0.17 * thin, 0.12),
+      new Vector2(0.21 * thin, 0.3),
+      new Vector2(0.23 * thin, 0.42),
+      new Vector2(0.2 * thin, 0.52),
+      new Vector2(0.09, 0.6),
+    ];
+    const torsoMesh = add(this.torso, new LatheGeometry(torsoProfile, 20), opts.hunched ? skin : clothMat);
+    torsoMesh.scale.z = 0.72;
+    if (opts.hunched) {
+      // Ribs showing through the skin.
+      for (let i = 0; i < 4; i++) {
+        const rib = add(this.torso, new TorusGeometry(0.18 - i * 0.01, 0.012, 4, 18, Math.PI * 1.2).rotateX(Math.PI / 2), skin, 0, 0.22 + i * 0.07, 0);
+        rib.rotation.y = -Math.PI * 0.1;
+        rib.scale.z = 0.75;
+      }
+      // Torn rags hanging from the shoulders.
+      for (const x of [-0.12, 0.05, 0.14]) {
+        const rag = add(this.torso, new PlaneGeometry(0.1, 0.45, 1, 3), clothMat, x, 0.25, 0.14);
+        rag.rotation.set(0.1, 0, (Math.random() - 0.5) * 0.3);
+      }
+    } else {
+      // Breastplate: a slightly larger shell over the chest.
+      const plate = add(
+        this.torso,
+        new LatheGeometry([new Vector2(0.2, 0.18), new Vector2(0.24, 0.3), new Vector2(0.25, 0.42), new Vector2(0.21, 0.53), new Vector2(0.12, 0.58)], 20, -Math.PI / 2, Math.PI),
+        armor,
+      );
+      plate.scale.z = 0.8;
+      plate.rotation.y = Math.PI / 2;
+      // Back plate.
+      const back = add(this.torso, new LatheGeometry([new Vector2(0.2, 0.2), new Vector2(0.235, 0.4), new Vector2(0.12, 0.57)], 16, Math.PI / 2, Math.PI), armor);
+      back.scale.z = 0.78;
+      back.rotation.y = Math.PI / 2;
+      // Gorget at the neck.
+      add(this.torso, new CylinderGeometry(0.1, 0.14, 0.1, 16), armor, 0, 0.6, 0);
+    }
+    // Pauldrons: two overlapping curved plates per shoulder.
+    const pauldron = (x: number) => {
+      const big = opts.crown ? 1.35 : 1;
+      if (opts.hunched) {
+        add(this.torso, new SphereGeometry(0.07, 10, 8), skin, x * 0.9, 0.52, 0);
+        return;
+      }
+      for (let i = 0; i < 2; i++) {
+        const p = add(this.torso, new SphereGeometry(0.13 * big - i * 0.02, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), armor, x, 0.54 - i * 0.07, 0);
+        p.rotation.z = -Math.sign(x) * (0.5 + i * 0.25);
+        p.scale.set(1.1, 0.8, 1);
+      }
+      if (opts.crown) {
+        for (let k = 0; k < 3; k++) {
+          const spike = add(this.torso, new ConeGeometry(0.03, 0.16, 6), armor, x * (1.05 + k * 0.08), 0.64, -0.05 + k * 0.05);
+          spike.rotation.z = -Math.sign(x) * 0.5;
+        }
+      }
+    };
+    pauldron(0.25);
+    pauldron(-0.25);
 
+    // Head.
     this.torso.add(this.head);
     this.head.position.y = 0.6;
-    add(this.head, new BoxGeometry(0.08, 0.08, 0.08), skin, 0, 0.02, 0); // neck
-    add(this.head, new SphereGeometry(0.13, 7, 5), skin, 0, 0.15, 0.01);
+    add(this.head, new CylinderGeometry(0.05, 0.06, 0.09, 10), skin, 0, 0.03, 0);
+    add(this.head, new SphereGeometry(0.115, 20, 16).scale(0.92, 1.08, 1), skin, 0, 0.16, 0.0);
+    // Jaw and nose give the face a profile.
+    add(this.head, new SphereGeometry(0.08, 14, 10).scale(1, 0.8, 1), skin, 0, 0.09, 0.04);
+    add(this.head, new ConeGeometry(0.016, 0.045, 6).rotateX(Math.PI / 2), skin, 0, 0.15, 0.115);
     if (opts.hood) {
-      add(this.head, new ConeGeometry(0.19, 0.38, 7), cloth, 0, 0.22, -0.03);
+      // A deep hood with a dark opening, and a mantle over the shoulders.
+      const hood = add(this.head, new SphereGeometry(0.15, 18, 14, Math.PI * 0.15, Math.PI * 1.7, 0, Math.PI * 0.75), clothMat, 0, 0.17, -0.01);
+      hood.rotation.y = Math.PI;
+      hood.scale.set(1, 1.12, 1.05);
+      add(this.torso, new CylinderGeometry(0.16, 0.3, 0.16, 18, 1, true), clothMat, 0, 0.53, -0.01);
     }
     if (opts.eyeGlow !== undefined) {
       const eye = new MeshStandardMaterial({ color: 0x111111, emissive: new Color(opts.eyeGlow), emissiveIntensity: 1.2 });
       (this as { eyeMaterial: MeshStandardMaterial | null }).eyeMaterial = eye;
-      add(this.head, new BoxGeometry(0.04, 0.02, 0.02), eye, 0.05, 0.17, 0.12);
-      add(this.head, new BoxGeometry(0.04, 0.02, 0.02), eye, -0.05, 0.17, 0.12);
+      add(this.head, new SphereGeometry(0.014, 8, 6), eye, 0.04, 0.175, 0.1);
+      add(this.head, new SphereGeometry(0.014, 8, 6), eye, -0.04, 0.175, 0.1);
     }
     if (opts.crown) {
-      const gold = mat(0x8a6a2a, 0.4, 0.9);
-      const crown = add(this.head, new CylinderGeometry(0.15, 0.14, 0.08, 8, 1, true), gold, 0, 0.29, 0);
-      crown.material = gold;
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        add(this.head, new ConeGeometry(0.025, 0.1, 4), gold, Math.sin(a) * 0.14, 0.37, Math.cos(a) * 0.14);
+      // Great helm with a visor slit, under a gold crown.
+      add(this.head, new CylinderGeometry(0.135, 0.13, 0.26, 20), armor, 0, 0.17, 0);
+      add(this.head, new SphereGeometry(0.135, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), armor, 0, 0.3, 0);
+      const slit = new MeshBasicMaterial({ color: opts.eyeGlow ?? 0xffb050 });
+      add(this.head, new BoxGeometry(0.16, 0.018, 0.02), slit, 0, 0.19, 0.13);
+      const gold = track(new MeshStandardMaterial({ color: 0xb08a3a, map: metal.map, normalMap: metal.normalMap, roughnessMap: metal.roughnessMap, roughness: 0.8, metalness: 1 }));
+      add(this.head, new CylinderGeometry(0.15, 0.145, 0.07, 20, 1, true), gold, 0, 0.36, 0);
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        add(this.head, new ConeGeometry(0.022, 0.12, 5), gold, Math.sin(a) * 0.145, 0.44, Math.cos(a) * 0.145);
       }
-      // Helm face plate.
-      add(this.head, new BoxGeometry(0.24, 0.2, 0.05), armor, 0, 0.13, 0.12);
-    }
-    if (opts.cape !== undefined) {
-      const capeMat = new MeshStandardMaterial({ color: opts.cape, roughness: 0.95, side: DoubleSide, flatShading: true });
-      this.materials.push(capeMat);
-      const cape = new Mesh(new PlaneGeometry(0.5, 1.1, 1, 3), capeMat);
-      cape.position.set(0, 0.05, -0.15);
-      cape.rotation.x = 0.12;
-      cape.castShadow = true;
-      this.torso.add(cape);
+      // Heavy fur collar.
+      add(this.torso, new TorusGeometry(0.22, 0.07, 8, 20).rotateX(Math.PI / 2), clothMat, 0, 0.55, 0);
     }
 
-    // Arms hang down from the shoulders. The character faces +Z, so its right side is -X.
+    if (opts.cape !== undefined) {
+      const capeMat = track(new MeshStandardMaterial({ color: opts.cape, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide }));
+      const capeGeo = new PlaneGeometry(0.5, 1.1, 4, 8).translate(0, -0.55, 0);
+      // Let the cape drape: curve it around the back and flare it toward the hem.
+      const pos = capeGeo.getAttribute("position");
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const t = -y / 1.1;
+        pos.setX(i, x * (1 + t * 0.6));
+        pos.setZ(i, -Math.abs(x) * 0.35 - t * 0.08);
+      }
+      capeGeo.computeVertexNormals();
+      this.cape = new Group();
+      this.cape.position.set(0, 0.56, -0.15);
+      const capeMesh = new Mesh(capeGeo, capeMat);
+      capeMesh.castShadow = true;
+      this.cape.add(capeMesh);
+      this.torso.add(this.cape);
+    }
+
+    // Arms hang from the shoulders. The character faces +Z, so its right side is -X.
     const arm = (shoulder: Group, elbow: Group, hand: Group, side: number) => {
       this.torso.add(shoulder);
-      shoulder.position.set(0.27 * side, 0.5, 0);
-      add(shoulder, new CapsuleGeometry(0.055, 0.22, 2, 6), armor, 0, -0.15, 0);
+      shoulder.position.set(0.26 * side * thin, 0.5, 0);
+      add(shoulder, new CapsuleGeometry(0.052 * thin, 0.22, 4, 12), opts.hunched ? skin : clothMat, 0, -0.15, 0);
       shoulder.add(elbow);
       elbow.position.y = -0.3;
-      add(elbow, new CapsuleGeometry(0.05, 0.2, 2, 6), skin, 0, -0.13, 0);
+      add(elbow, new SphereGeometry(0.05 * thin, 10, 8), opts.hunched ? skin : armor);
+      add(elbow, new CapsuleGeometry(0.045 * thin, 0.2, 4, 12), skin, 0, -0.13, 0);
+      if (!opts.hunched) add(elbow, new CylinderGeometry(0.058, 0.05, 0.18, 14), armor, 0, -0.15, 0);
       elbow.add(hand);
       hand.position.y = -0.28;
-      add(hand, new BoxGeometry(0.08, 0.08, 0.08), armor);
+      // Gauntlet: palm block and curled fingers.
+      add(hand, new BoxGeometry(0.075, 0.08, 0.06), opts.hunched ? skin : leatherMat);
+      add(hand, new BoxGeometry(0.07, 0.04, 0.05), opts.hunched ? skin : leatherMat, 0, -0.05, 0.015);
     };
     arm(this.shoulderR, this.elbowR, this.handR, -1);
     arm(this.shoulderL, this.elbowL, this.handL, 1);
 
     const leg = (hip: Group, knee: Group, side: number) => {
       this.hips.add(hip);
-      hip.position.set(0.11 * side, -0.06, 0);
-      add(hip, new CapsuleGeometry(0.07, 0.3, 2, 6), cloth, 0, -0.22, 0);
+      hip.position.set(0.1 * side * thin, -0.06, 0);
+      add(hip, new CapsuleGeometry(0.07 * thin, 0.3, 4, 12), opts.hunched ? skin : clothMat, 0, -0.22, 0);
       hip.add(knee);
       knee.position.y = -0.44;
-      add(knee, new CapsuleGeometry(0.06, 0.3, 2, 6), armor, 0, -0.2, 0);
-      add(knee, new BoxGeometry(0.11, 0.07, 0.22), armor, 0, -0.42, 0.04);
+      add(knee, new SphereGeometry(0.06 * thin, 12, 8), opts.hunched ? skin : armor, 0, 0, 0.02);
+      add(knee, new CapsuleGeometry(0.055 * thin, 0.28, 4, 12), opts.hunched ? skin : armor, 0, -0.2, 0);
+      // Boot with a rounded toe.
+      add(knee, new CylinderGeometry(0.065, 0.07, 0.16, 12), leatherMat, 0, -0.36, 0);
+      const foot = add(knee, new CapsuleGeometry(0.05, 0.12, 4, 10).rotateX(Math.PI / 2), leatherMat, 0, -0.43, 0.05);
+      foot.scale.set(1.1, 0.8, 1);
     };
     leg(this.hipR, this.kneeR, -1);
     leg(this.hipL, this.kneeL, 1);
 
     this.handR.add(this.weapon);
-    this.buildWeapon(opts.weapon);
+    this.buildWeapon(opts.weapon, leatherMat, armor);
 
-    this.flask = new Mesh(new CylinderGeometry(0.04, 0.05, 0.12, 6), new MeshStandardMaterial({ color: 0xffa040, emissive: new Color(0xff6a10), emissiveIntensity: 0.9 }));
+    this.flask = new Mesh(new CylinderGeometry(0.04, 0.05, 0.12, 10), new MeshStandardMaterial({ color: 0xffa040, emissive: new Color(0xff6a10), emissiveIntensity: 0.9 }));
     this.flask.position.set(0, -0.05, 0.03);
     this.flask.visible = false;
     this.handL.add(this.flask);
 
-    if (opts.hunched) {
-      this.torso.rotation.x = 0.35;
-    }
+    if (opts.hunched) this.torso.rotation.x = 0.35;
     this.root.scale.setScalar(s);
   }
 
-  private buildWeapon(kind: RigOptions["weapon"]): void {
+  private buildWeapon(kind: RigOptions["weapon"], grip: Material, guard: Material): void {
     const w = this.weapon;
     const m = this.weaponMaterial;
-    const grip = new MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.9, flatShading: true });
-    this.materials.push(grip);
     const len = kind === "greatsword" ? 1.5 : kind === "rustblade" ? 0.75 : 0.95;
     const width = kind === "greatsword" ? 0.11 : 0.055;
     const add = (geo: ConstructorParameters<typeof Mesh>[0], mat: Material, z: number) => {
@@ -295,11 +405,29 @@ export class CharacterRig {
       mesh.position.z = z;
       mesh.castShadow = true;
       w.add(mesh);
+      return mesh;
     };
-    add(new CylinderGeometry(0.022, 0.022, 0.2, 5).rotateX(Math.PI / 2), grip, 0);
-    add(new BoxGeometry(width * 3.2, 0.03, 0.04), m, 0.11);
-    add(new BoxGeometry(width, 0.014, len), m, 0.13 + len / 2);
-    add(new ConeGeometry(width * 0.72, 0.12, 4).rotateX(Math.PI / 2), m, 0.13 + len + 0.05);
+    add(new CylinderGeometry(0.02, 0.022, 0.2, 10).rotateX(Math.PI / 2), grip, 0);
+    add(new SphereGeometry(0.03, 10, 8), guard, -0.11);
+    add(new BoxGeometry(width * 3.4, 0.028, 0.035), guard, 0.11);
+    // Blade with a raised fuller line, tapering to a point.
+    const blade = new BoxGeometry(width, 0.012, len, 1, 1, 6);
+    const pos = blade.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i) / len + 0.5;
+      pos.setX(i, pos.getX(i) * (1 - z * 0.25));
+      if (Math.abs(pos.getX(i)) < width * 0.2) pos.setY(i, pos.getY(i) * 1.6);
+    }
+    blade.computeVertexNormals();
+    add(blade, m, 0.13 + len / 2);
+    add(new ConeGeometry(width * 0.4, 0.12, 4).rotateX(Math.PI / 2).scale(1, 0.25, 1), m, 0.13 + len + 0.05);
+  }
+
+  /** Swing the cape back with speed and let it flutter. */
+  capeSway(speed: number, time: number): void {
+    if (!this.cape) return;
+    this.cape.rotation.x = 0.1 + Math.min(1.1, speed * 0.12) + Math.sin(time * 4 + speed) * 0.04 * (1 + speed * 0.3);
+    this.cape.rotation.z = Math.sin(time * 2.3) * 0.04;
   }
 
   /** A short white-hot flash when this character is hit. */

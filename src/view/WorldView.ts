@@ -13,12 +13,12 @@ import {
   FogExp2,
   Group,
   HemisphereLight,
-  IcosahedronGeometry,
   InstancedMesh,
   MathUtils,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
@@ -30,11 +30,14 @@ import {
   Scene,
   SphereGeometry,
   TorusGeometry,
+  Vector2,
   Vector3,
 } from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import type { Game } from "../core/Game";
-import { clamp, makeRng, smoothstep } from "../core/math";
+import { clamp, fbm, makeRng, smoothstep } from "../core/math";
+import { grassClumpGeometry, leafCanopyGeometry, pineGeometry, rockGeometry, treeTrunkGeometry } from "./geometry";
+import { barkMaps, groundMaps, leafMaps, rockMaps, stoneMaps, waterNormals } from "./textures";
 import { WORLD, type Layout } from "../world/layout";
 import { distToPath } from "../world/Terrain";
 import type { GraphicsSettings } from "../app/settings";
@@ -42,9 +45,23 @@ import type { GraphicsSettings } from "../app/settings";
 const SUN_DIR = new Vector3().setFromSphericalCoords(1, MathUtils.degToRad(82), MathUtils.degToRad(215));
 const FOG_COLOR = new Color(0x8c8fa0);
 
+/** The dusk sky. Also rendered once into an environment map so metal, water and skin reflect it. */
+export function makeSky(): Sky {
+  const sky = new Sky();
+  sky.scale.setScalar(4000);
+  const u = sky.material.uniforms;
+  u.turbidity.value = 8;
+  u.rayleigh.value = 2.2;
+  u.mieCoefficient.value = 0.006;
+  u.mieDirectionalG.value = 0.86;
+  u.sunPosition.value.copy(SUN_DIR).multiplyScalar(1000);
+  return sky;
+}
+
 /** Everything static or ambient in the world: ground, sky, forest, ruins, water, fire, fog gate. */
 export class WorldView {
   readonly sun: DirectionalLight;
+  hemi!: HemisphereLight;
   private sanctuaryFlame: Mesh;
   private sanctuaryLight: PointLight;
   private embers: Points;
@@ -73,17 +90,10 @@ export class WorldView {
     scene.fog = new FogExp2(FOG_COLOR, 0.0105);
     scene.background = FOG_COLOR.clone();
 
-    const sky = new Sky();
-    sky.scale.setScalar(4000);
-    const u = sky.material.uniforms;
-    u.turbidity.value = 8;
-    u.rayleigh.value = 2.2;
-    u.mieCoefficient.value = 0.006;
-    u.mieDirectionalG.value = 0.86;
-    u.sunPosition.value.copy(SUN_DIR).multiplyScalar(1000);
-    scene.add(sky);
+    scene.add(makeSky());
 
-    scene.add(new HemisphereLight(0xa9b8d8, 0x3b3223, 1.1));
+    this.hemi = new HemisphereLight(0xa9b8d8, 0x3b3223, 1.1);
+    scene.add(this.hemi);
     this.sun = new DirectionalLight(0xffcf9e, 2.6);
     this.sun.position.copy(SUN_DIR).multiplyScalar(80);
     this.sun.castShadow = gfx.shadows > 0;
@@ -144,15 +154,17 @@ export class WorldView {
     const n = t.segments + 1;
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
-    const grass = new Color(0x4d5e33);
-    const grassDark = new Color(0x34442a);
-    const dirt = new Color(0x6a5a44);
-    const rock = new Color(0x6d6a66);
-    const snow = new Color(0xb9bcc4);
-    const stone = new Color(0x77736c);
-    const sand = new Color(0x8a7d5c);
+    const uvs = new Float32Array(n * n * 2);
+    const grass = new Color(0x55663a);
+    const grassDry = new Color(0x7a7448);
+    const grassDark = new Color(0x34482a);
+    const dirt = new Color(0x6b5843);
+    const rock = new Color(0x6f6b66);
+    const snow = new Color(0xc9ccd4);
+    const stone = new Color(0x807b72);
+    const sand = new Color(0x8f8160);
     const c = new Color();
-    const rng = makeRng(42);
+    const L = this.L;
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         const i = iz * n + ix;
@@ -162,14 +174,19 @@ export class WorldView {
         positions[i * 3] = x;
         positions[i * 3 + 1] = h;
         positions[i * 3 + 2] = z;
+        // World-space UVs so ground detail tiles every few metres everywhere.
+        uvs[i * 2] = x / 5;
+        uvs[i * 2 + 1] = z / 5;
         const slope = t.slopeAt(x, z);
-        c.copy(grass).lerp(grassDark, rng() * 0.6);
-        const path = 1 - smoothstep(1.8, 4.5, distToPath(this.L.path, x, z));
-        c.lerp(dirt, path * 0.85);
-        if (h < WORLD.waterLevel + 0.6) c.lerp(sand, 0.7);
-        c.lerp(rock, smoothstep(0.35, 0.7, slope));
-        c.lerp(snow, smoothstep(22, 34, h));
-        const arena = 1 - smoothstep(this.L.arena.radius - 0.5, this.L.arena.radius + 1.5, Math.hypot(x - this.L.arena.x, z - this.L.arena.z));
+        // Large patches of lush and dry grass, so the ground isn't one flat green.
+        const patch = fbm(x * 0.03, z * 0.03, 3, L.seed % 997);
+        c.copy(grass).lerp(grassDry, smoothstep(0.1, 0.6, patch)).lerp(grassDark, smoothstep(-0.2, -0.6, patch));
+        const path = 1 - smoothstep(1.8, 4.5, distToPath(L.path, x, z));
+        c.lerp(dirt, path * 0.9);
+        if (h < WORLD.waterLevel + 0.6) c.lerp(sand, 0.75);
+        c.lerp(rock, smoothstep(0.32, 0.65, slope));
+        c.lerp(snow, smoothstep(24, 36, h));
+        const arena = 1 - smoothstep(L.arena.radius - 0.5, L.arena.radius + 1.5, Math.hypot(x - L.arena.x, z - L.arena.z));
         c.lerp(stone, arena);
         colors[i * 3] = c.r;
         colors[i * 3 + 1] = c.g;
@@ -196,21 +213,47 @@ export class WorldView {
     const geo = new BufferGeometry();
     geo.setAttribute("position", new BufferAttribute(positions, 3));
     geo.setAttribute("color", new BufferAttribute(colors, 3));
+    geo.setAttribute("uv", new BufferAttribute(uvs, 2));
     geo.setIndex(new BufferAttribute(indices, 1));
     geo.computeVertexNormals();
-    const mesh = new Mesh(geo, new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }));
+    const ground = groundMaps();
+    const mesh = new Mesh(
+      geo,
+      new MeshStandardMaterial({
+        vertexColors: true,
+        map: ground.map,
+        normalMap: ground.normalMap,
+        normalScale: new Vector2(1.1, 1.1),
+        roughnessMap: ground.roughnessMap,
+        roughness: 1,
+      }),
+    );
     mesh.receiveShadow = true;
     return mesh;
   }
 
+  private water: Mesh | null = null;
+
   private buildWater(): Mesh {
+    const normals = waterNormals();
     const water = new Mesh(
-      new CircleGeometry(this.L.lake.radius + 10, 48),
-      new MeshStandardMaterial({ color: 0x24525e, roughness: 0.06, metalness: 0.35, transparent: true, opacity: 0.86 }),
+      new CircleGeometry(this.L.lake.radius + 10, 64),
+      new MeshPhysicalMaterial({
+        color: 0x1d4652,
+        roughness: 0.05,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.88,
+        normalMap: normals,
+        normalScale: new Vector2(0.35, 0.35),
+        clearcoat: 1,
+        clearcoatRoughness: 0.1,
+      }),
     );
     water.rotation.x = -Math.PI / 2;
     water.position.set(this.L.lake.x, WORLD.waterLevel, this.L.lake.z);
     water.receiveShadow = true;
+    this.water = water;
     return water;
   }
 
@@ -220,86 +263,97 @@ export class WorldView {
     const trees = props.filter((p) => p.kind === "tree");
     const pines = props.filter((p) => p.kind === "pine");
     const rocks = props.filter((p) => p.kind === "rock");
-    const rng = makeRng(9);
+    const rng = makeRng(9 + (this.L.seed % 1000));
 
-    const trunkMat = new MeshStandardMaterial({ color: 0x4a3626, roughness: 1, flatShading: true });
-    const leafMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    const rockMat = new MeshStandardMaterial({ color: 0x7b7770, roughness: 0.95, flatShading: true });
+    const bark = barkMaps();
+    const trunkMat = new MeshStandardMaterial({ color: 0xffffff, map: bark.map, normalMap: bark.normalMap, roughnessMap: bark.roughnessMap, roughness: 1 });
+    const leaves = leafMaps();
+    const leafMat = new MeshStandardMaterial({ color: 0xffffff, map: leaves.map, normalMap: leaves.normalMap, alphaTest: 0.5, side: DoubleSide, roughness: 0.85 });
+    const needleMat = new MeshStandardMaterial({ color: 0xffffff, map: leaves.map, alphaTest: 0.45, side: DoubleSide, roughness: 0.9 });
+    const rockTex = rockMaps();
+    const rockMat = new MeshStandardMaterial({ color: 0xffffff, map: rockTex.map, normalMap: rockTex.normalMap, roughnessMap: rockTex.roughnessMap, roughness: 1 });
+    this.windMaterials.push(this.addWind(leafMat, 0.18), this.addWind(needleMat, 0.1));
 
-    const instanced = (geo: BufferGeometry, mat: MeshStandardMaterial, count: number) => {
+    const instanced = (geo: BufferGeometry, mat: MeshStandardMaterial, count: number, shadows = true) => {
       const m = new InstancedMesh(geo, mat, Math.max(1, count));
-      m.castShadow = gfx.shadows > 0;
+      m.castShadow = shadows && gfx.shadows > 0;
       m.receiveShadow = true;
       m.count = count;
       this.scene.add(m);
       return m;
     };
 
-    const trunks = instanced(new CylinderGeometry(0.18, 0.3, 4, 6).translate(0, 2, 0), trunkMat, trees.length + pines.length);
-    const crowns = instanced(new IcosahedronGeometry(2.2, 0).translate(0, 5.2, 0), leafMat, trees.length);
-    const crowns2 = instanced(new IcosahedronGeometry(1.6, 0).translate(0.8, 6.4, 0.3), leafMat, trees.length);
-    const pineCones = instanced(new ConeGeometry(1.9, 4.6, 7).translate(0, 5.0, 0), leafMat, pines.length);
-    const pineTops = instanced(new ConeGeometry(1.3, 3.2, 7).translate(0, 7.4, 0), leafMat, pines.length);
-    const rockMesh = instanced(new DodecahedronGeometry(0.8, 0), rockMat, rocks.length);
+    const trunks = instanced(treeTrunkGeometry(), trunkMat, trees.length);
+    const crowns = instanced(leafCanopyGeometry(rng), leafMat, trees.length);
+    const pineTrunks = instanced(new CylinderGeometry(0.16, 0.32, 8, 8, 1).translate(0, 4, 0), trunkMat, pines.length);
+    const pineNeedles = instanced(pineGeometry(rng), needleMat, pines.length);
+    const rockMesh = instanced(rockGeometry(), rockMat, rocks.length);
 
-    const leafA = new Color(0x3d5a2c);
-    const leafB = new Color(0x5e6a30);
-    const pineA = new Color(0x24402e);
+    const leafA = new Color(0.95, 1, 0.9);
+    const leafB = new Color(1.15, 1.05, 0.75);
+    const pineTint = new Color(0.55, 0.75, 0.62);
     const c = new Color();
-    let ti = 0;
     trees.forEach((p, i) => {
       dummy.position.set(p.x, p.y - 0.2, p.z);
       dummy.rotation.set(0, p.rotation, 0);
       dummy.scale.setScalar(p.scale);
       dummy.updateMatrix();
-      trunks.setMatrixAt(ti++, dummy.matrix);
+      trunks.setMatrixAt(i, dummy.matrix);
       crowns.setMatrixAt(i, dummy.matrix);
-      crowns2.setMatrixAt(i, dummy.matrix);
       c.copy(leafA).lerp(leafB, rng());
       crowns.setColorAt(i, c);
-      crowns2.setColorAt(i, c.offsetHSL(0, 0, 0.04));
     });
     pines.forEach((p, i) => {
       dummy.position.set(p.x, p.y - 0.2, p.z);
       dummy.rotation.set(0, p.rotation, 0);
       dummy.scale.set(p.scale, p.scale * 1.15, p.scale);
       dummy.updateMatrix();
-      trunks.setMatrixAt(ti++, dummy.matrix);
-      pineCones.setMatrixAt(i, dummy.matrix);
-      pineTops.setMatrixAt(i, dummy.matrix);
-      c.copy(pineA).offsetHSL(rng() * 0.04, 0, rng() * 0.05);
-      pineCones.setColorAt(i, c);
-      pineTops.setColorAt(i, c);
+      pineTrunks.setMatrixAt(i, dummy.matrix);
+      pineNeedles.setMatrixAt(i, dummy.matrix);
+      c.copy(pineTint).offsetHSL(rng() * 0.03, 0, rng() * 0.06 - 0.03);
+      pineNeedles.setColorAt(i, c);
     });
     rocks.forEach((p, i) => {
-      dummy.position.set(p.x, p.y + 0.1 * p.scale, p.z);
-      dummy.rotation.set(rng(), p.rotation, rng());
-      dummy.scale.set(p.scale * 1.2, p.scale * 0.8, p.scale);
+      dummy.position.set(p.x, p.y + 0.05 * p.scale, p.z);
+      dummy.rotation.set(rng() * 0.5, p.rotation, rng() * 0.5);
+      dummy.scale.set(p.scale * 1.2, p.scale * 0.75, p.scale);
       dummy.updateMatrix();
       rockMesh.setMatrixAt(i, dummy.matrix);
     });
-    for (const m of [trunks, crowns, crowns2, pineCones, pineTops, rockMesh]) {
+    for (const m of [trunks, crowns, pineTrunks, pineNeedles, rockMesh]) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
 
     // Pillars are few, so plain meshes are fine.
-    const stoneMat = new MeshStandardMaterial({ color: 0x9a948a, roughness: 0.9, flatShading: true });
+    const stone = stoneMaps();
+    const stoneMat = new MeshStandardMaterial({ color: 0xd8d2c6, map: stone.map, normalMap: stone.normalMap, roughnessMap: stone.roughnessMap, roughness: 1 });
     for (const p of props) {
       if (p.kind !== "pillar" && p.kind !== "brokenPillar") continue;
       const height = (p.kind === "brokenPillar" ? 1.6 + rng() * 1.4 : 5.5) * p.scale;
       const g = new Group();
-      const shaft = new Mesh(new CylinderGeometry(0.55 * p.scale, 0.62 * p.scale, height, 8), stoneMat);
+      const shaft = new Mesh(new CylinderGeometry(0.55 * p.scale, 0.62 * p.scale, height, 16, 4), stoneMat);
       shaft.position.y = height / 2;
-      const base = new Mesh(new BoxGeometry(1.5 * p.scale, 0.4, 1.5 * p.scale), stoneMat);
-      base.position.y = 0.2;
-      g.add(shaft, base);
+      const base = new Mesh(new BoxGeometry(1.5 * p.scale, 0.45, 1.5 * p.scale), stoneMat);
+      base.position.y = 0.22;
+      const plinth = new Mesh(new CylinderGeometry(0.75 * p.scale, 0.8 * p.scale, 0.25, 16), stoneMat);
+      plinth.position.y = 0.55;
+      g.add(shaft, base, plinth);
       if (p.kind === "pillar") {
-        const cap = new Mesh(new BoxGeometry(1.4 * p.scale, 0.35, 1.4 * p.scale), stoneMat);
-        cap.position.y = height + 0.17;
-        g.add(cap);
+        const cap = new Mesh(new BoxGeometry(1.45 * p.scale, 0.4, 1.45 * p.scale), stoneMat);
+        cap.position.y = height + 0.2;
+        const echinus = new Mesh(new CylinderGeometry(0.75 * p.scale, 0.55 * p.scale, 0.3, 16), stoneMat);
+        echinus.position.y = height - 0.05;
+        g.add(cap, echinus);
       } else {
         shaft.rotation.z = (rng() - 0.5) * 0.15;
+        // Rubble at the foot of a broken pillar.
+        for (let r = 0; r < 3; r++) {
+          const chunk = new Mesh(new DodecahedronGeometry(0.3 + rng() * 0.3, 0), stoneMat);
+          chunk.position.set((rng() - 0.5) * 2.4, 0.2, (rng() - 0.5) * 2.4);
+          chunk.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+          g.add(chunk);
+        }
       }
       g.position.set(p.x, p.y - 0.15, p.z);
       g.traverse((o) => {
@@ -310,32 +364,67 @@ export class WorldView {
     }
   }
 
+  private windMaterials: { uniforms: { uTime: { value: number } } }[] = [];
+
+  /** Bend a material's vertices with the wind: more at the top, phase-shifted by where each instance stands. */
+  private addWind(mat: MeshStandardMaterial, strength: number): { uniforms: { uTime: { value: number } } } {
+    const holder = { uniforms: { uTime: { value: 0 } } };
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = holder.uniforms.uTime;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nuniform float uTime;")
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 ip = vec3(instanceMatrix[3]);
+          #else
+            vec3 ip = vec3(0.0);
+          #endif
+          float bend = max(position.y, 0.0);
+          bend = bend * bend * ${strength.toFixed(3)} * 0.02;
+          transformed.x += sin(uTime * 1.3 + ip.x * 0.21 + ip.z * 0.13) * bend;
+          transformed.z += cos(uTime * 1.1 + ip.z * 0.19) * bend * 0.7;`,
+        );
+    };
+    return holder;
+  }
+
   private buildGrass(count: number): InstancedMesh {
     const t = this.game.terrain;
-    const geo = new ConeGeometry(0.09, 0.5, 3).translate(0, 0.25, 0);
-    const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    // A clump of three curved blades, coloured dark at the root and light at the tip.
+    const geo = grassClumpGeometry();
+    const mat = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, side: DoubleSide });
+    this.windMaterials.push(this.addWind(mat, 7));
     const mesh = new InstancedMesh(geo, mat, count);
     const dummy = new Object3D();
-    const rng = makeRng(77);
+    const rng = makeRng(77 + (this.L.seed % 1000));
     const c = new Color();
     let placed = 0;
     for (let tries = 0; placed < count && tries < count * 6; tries++) {
-      const x = (rng() * 2 - 1) * 110;
-      const z = (rng() * 2 - 1) * 110;
-      if (distToPath(this.L.path, x, z) < 2.5) continue;
+      // Denser near the path, where the player spends most time.
+      const base = this.L.path[Math.floor(rng() * this.L.path.length)];
+      const spread = rng() < 0.6 ? 30 : 110;
+      const near = spread < 50;
+      const x = (near ? base.x : 0) + (rng() * 2 - 1) * spread;
+      const z = (near ? base.z : 0) + (rng() * 2 - 1) * spread;
+      if (distToPath(this.L.path, x, z) < 2.2) continue;
       if (Math.hypot(x - this.L.arena.x, z - this.L.arena.z) < this.L.arena.radius + 1) continue;
       if (Math.hypot(x - this.L.lake.x, z - this.L.lake.z) < this.L.lake.radius) continue;
+      if (Math.hypot(x, z) > WORLD.playRadius) continue;
       if (t.slopeAt(x, z) > 0.45) continue;
-      dummy.position.set(x, t.heightAt(x, z), z);
-      dummy.rotation.set((rng() - 0.5) * 0.4, rng() * 6.28, (rng() - 0.5) * 0.4);
-      dummy.scale.set(1, 0.6 + rng() * 1.1, 1);
+      dummy.position.set(x, t.heightAt(x, z) - 0.02, z);
+      dummy.rotation.set((rng() - 0.5) * 0.25, rng() * 6.28, (rng() - 0.5) * 0.25);
+      const sc = 0.7 + rng() * 0.8;
+      dummy.scale.set(sc, sc * (0.7 + rng() * 0.7), sc);
       dummy.updateMatrix();
       mesh.setMatrixAt(placed, dummy.matrix);
-      c.setHSL(0.22 + rng() * 0.06, 0.45, 0.22 + rng() * 0.1);
+      c.setHSL(0.2 + rng() * 0.07, 0.35 + rng() * 0.2, 0.8 + rng() * 0.25);
       mesh.setColorAt(placed, c);
       placed++;
     }
     mesh.count = placed;
+    mesh.receiveShadow = true;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     return mesh;
@@ -346,7 +435,7 @@ export class WorldView {
     const g = new Group();
     const y = t.heightAt(this.L.sanctuary.x, this.L.sanctuary.z);
     g.position.set(this.L.sanctuary.x, y, this.L.sanctuary.z);
-    const stone = new MeshStandardMaterial({ color: 0x8d877c, roughness: 0.9, flatShading: true });
+    const stone = this.stoneMaterial(0x8d877c);
     const floor = new Mesh(new CylinderGeometry(4.2, 4.6, 0.3, 12), stone);
     floor.position.y = 0.05;
     floor.receiveShadow = true;
@@ -391,7 +480,7 @@ export class WorldView {
   private buildChapel(): void {
     const t = this.game.terrain;
     const y = t.heightAt(this.L.chapel.x, this.L.chapel.z);
-    const stone = new MeshStandardMaterial({ color: 0x8a857c, roughness: 0.95, flatShading: true });
+    const stone = this.stoneMaterial(0x8a857c);
     const floor = new Mesh(new CylinderGeometry(9.2, 9.6, 0.4, 10), stone);
     floor.position.set(this.L.chapel.x, y, this.L.chapel.z);
     floor.receiveShadow = true;
@@ -406,12 +495,12 @@ export class WorldView {
   }
 
   private buildArena(): void {
-    const floorMat = new MeshStandardMaterial({ color: 0x6e6a63, roughness: 0.9, flatShading: true });
+    const floorMat = this.stoneMaterial(0x6e6a63);
     const floor = new Mesh(new CylinderGeometry(this.L.arena.radius + 0.5, this.L.arena.radius + 1, 0.3, 28), floorMat);
     floor.position.set(this.L.arena.x, this.L.arena.floorHeight - 0.12, this.L.arena.z);
     floor.receiveShadow = true;
     // Rings of broken flagstones.
-    const ringMat = new MeshStandardMaterial({ color: 0x57534d, roughness: 0.95, flatShading: true });
+    const ringMat = this.stoneMaterial(0x57534d);
     for (const r of [6, 12, 18]) {
       const ring = new Mesh(new RingGeometry(r - 0.25, r, 40), ringMat);
       ring.rotation.x = -Math.PI / 2;
@@ -436,7 +525,7 @@ export class WorldView {
 
   private buildLoreStones(): void {
     const t = this.game.terrain;
-    const stone = new MeshStandardMaterial({ color: 0x6f6c66, roughness: 0.95, flatShading: true });
+    const stone = this.stoneMaterial(0x6f6c66);
     for (const s of this.L.loreStones) {
       const g = new Group();
       const slab = new Mesh(new BoxGeometry(0.9, 1.9, 0.35), stone);
@@ -501,7 +590,7 @@ export class WorldView {
   private buildBraziers(): void {
     const t = this.game.terrain;
     const iron = new MeshStandardMaterial({ color: 0x2e2a26, roughness: 0.6, metalness: 0.7, flatShading: true });
-    const stone = new MeshStandardMaterial({ color: 0x77726a, roughness: 0.9, flatShading: true });
+    const stone = this.stoneMaterial(0x77726a);
     for (const b of this.L.braziers) {
       const g = new Group();
       const base = new Mesh(new CylinderGeometry(0.5, 0.65, 0.35, 8), stone);
@@ -583,12 +672,23 @@ export class WorldView {
     return g;
   }
 
+  private stoneMaterial(tint: number): MeshStandardMaterial {
+    const m = stoneMaps();
+    const c = new Color(tint).multiplyScalar(1.6);
+    return new MeshStandardMaterial({ color: c, map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap, roughness: 1 });
+  }
+
   // ------------------------------------------------------------ per frame
 
   update(dt: number, cameraPos: Vector3): void {
     this.time += dt;
     const g = this.game;
     const tm = this.time;
+    for (const w of this.windMaterials) w.uniforms.uTime.value = tm;
+    if (this.water) {
+      const n = (this.water.material as MeshPhysicalMaterial).normalMap;
+      if (n) n.offset.set(tm * 0.012, tm * 0.008);
+    }
 
     // Keep the shadow area centred on the player.
     const p = g.player.position;

@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, PCFSoftShadowMap, PerspectiveCamera, SRGBColorSpace, Scene, Vector2, Vector3, WebGLRenderer } from "three";
+import { ACESFilmicToneMapping, PCFSoftShadowMap, PMREMGenerator, PerspectiveCamera, SRGBColorSpace, Scene, Vector2, Vector3, WebGLRenderer } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -8,7 +8,7 @@ import type { Game } from "../core/Game";
 import { ActorView } from "./ActorView";
 import { Effects } from "./Effects";
 import { ThirdPersonCamera } from "./ThirdPersonCamera";
-import { WorldView } from "./WorldView";
+import { WorldView, makeSky } from "./WorldView";
 
 /** Owns the WebGL renderer and draws the game's state every frame. */
 export class SceneView {
@@ -40,6 +40,20 @@ export class SceneView {
     this.cam.snapBehind(game.cameraYaw);
 
     this.world = new WorldView(this.scene, game, gfx);
+
+    // Image-based lighting: render the sky once into an environment map, so every PBR surface
+    // (armour, wet stone, water, leaves) picks up the sky's colour and reflections.
+    try {
+      const pmrem = new PMREMGenerator(this.renderer);
+      const envScene = new Scene();
+      envScene.add(makeSky());
+      this.scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+      this.scene.environmentIntensity = 0.65;
+      this.world.hemi.intensity = 0.55;
+      pmrem.dispose();
+    } catch (err) {
+      console.warn("[view] environment lighting unavailable", err);
+    }
     this.effects = new Effects(this.scene);
 
     this.addActor(new ActorView(game.player, "player"));
