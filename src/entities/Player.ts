@@ -188,7 +188,7 @@ export class Player extends Actor {
 
     // Camera-relative stick direction on the ground.
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
-    const stickYaw = ctx.cameraYaw + Math.atan2(input.moveX, input.moveY);
+    const stickYaw = ctx.cameraYaw - Math.atan2(input.moveX, input.moveY);
     const moving = mag > 0.15;
 
     if (this.staggerTime > 0 && this.state !== "stagger") {

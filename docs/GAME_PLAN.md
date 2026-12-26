@@ -181,13 +181,14 @@ Legend: [x] done and tested, [~] done but only checked by building it (not seen 
 - [x] Save and load with a checksum and a backup copy
 - [x] Ten-minute random-input soak test
 
-### Presentation (checked by type-check and build only; nobody has looked at it on a screen yet)
-- [ ] Terrain, forest, lake, chapel ruins, courtyard, fog, sky, shadows
-- [ ] Procedural characters with animation (player, thrall, king)
-- [ ] Third-person camera with lock-on and shake
-- [ ] Sound effects and music (generated in code)
-- [ ] Title screen, HUD, pause, inventory, journal, level up, settings
-- [ ] Keyboard and mouse, gamepad, touch controls
+### Presentation (built, type-checked, and driven headlessly by `tests/view.test.ts`; nobody has looked at it on a screen yet)
+- [~] Terrain, forest, lake, chapel ruins, courtyard, fog gate, sky, shadows, fireflies, sanctuary flame
+- [~] Procedural characters with animation (player, thrall, king), attack tells (glowing blades and eyes, red ring before the stomp)
+- [~] Third-person camera with lock-on, terrain avoidance and shake
+- [~] Sound effects with 3D positioning, ambient wind, and adaptive music (explore, sanctuary, boss phase 1 and 2, victory), all generated in code
+- [~] Title screen, story intro, HUD (health, stamina, compass, objective, flask, aether, boss bar), pause, inventory, character, journal, level up, settings, controls, victory screen
+- [~] Keyboard and mouse (with a drag-to-look fallback when the mouse can't be captured), gamepad, touch controls
+- [x] Boss balance check: a careful bot wins at level 1, a button-masher loses, an imperfect player sometimes wins (`tests/balance.test.ts`)
 
 ---
 

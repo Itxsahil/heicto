@@ -1,3 +1,4 @@
+import type { Vector3 } from "three";
 import { KING_MOVES, type AttackMove } from "../combat/moves";
 import type { Brain, Enemy, EnemyContext } from "../entities/Enemy";
 
@@ -123,7 +124,7 @@ export class KingBrain implements Brain {
     self.faceToward(player.position, 2.6 * dt);
 
     if (this.cooldown <= 0) {
-      const move = this.pickMove(self, d, ctx.rng);
+      const move = this.pickMove(self, player.position, d, ctx.rng);
       if (move) {
         this.startAttack(self, move, ctx);
         return;
@@ -142,14 +143,18 @@ export class KingBrain implements Brain {
     }
   }
 
-  private pickMove(self: Enemy, dist: number, rng: () => number): AttackMove | null {
+  private pickMove(self: Enemy, playerPos: Vector3, dist: number, rng: () => number): AttackMove | null {
     const options: { move: AttackMove; weight: number }[] = [];
     if (dist > 6 && dist < 12) options.push({ move: KING_MOVES.thrust, weight: 3 });
     if (dist <= 4.6) {
       options.push({ move: KING_MOVES.sweep, weight: 3 });
       options.push({ move: KING_MOVES.overhead, weight: 2 });
     }
-    if (dist <= 3.8 && self.phase === 2) options.push({ move: KING_MOVES.stomp, weight: 2.5 });
+    if (dist <= 3.8 && self.phase === 2) {
+      // He punishes players who hug his back.
+      const behind = self.facingError(playerPos) > Math.PI * 0.55;
+      options.push({ move: KING_MOVES.stomp, weight: behind ? 8 : 2.5 });
+    }
     if (dist <= 3.6 && rng() < (self.phase === 2 ? 0.1 : 0.12)) {
       // Raise the guard instead of attacking.
       self.guardTime = KING_TUNING.guardTime;

@@ -202,8 +202,10 @@ describe("the Forgotten King", () => {
       if (e.actor === g.king && g.king.attack.move) seen.add(g.king.attack.move.id);
     });
     // Keep the player alive and moving around so every range comes up.
-    run(g, 90, (t) => {
+    // Alternate between moving around and standing close, so every range comes up.
+    run(g, 120, (t) => {
       g.player.vitals.hp = g.player.vitals.maxHp;
+      if (Math.floor(t / 5) % 2 === 1) return frame();
       const a = t * 0.6;
       return frame({ move: [Math.sin(a), Math.cos(a * 0.7)] });
     });
