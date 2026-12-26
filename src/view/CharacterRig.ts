@@ -10,6 +10,7 @@ import {
   CylinderGeometry,
   Group,
   Mesh,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
   Quaternion,
@@ -32,7 +33,14 @@ export interface RigOptions {
   cape?: number;
   hood?: boolean;
   hunched?: boolean;
-  weapon: "longsword" | "rustblade" | "greatsword";
+  /** Narrower, taller build. */
+  slender?: boolean;
+  /** Long robe to the ground in place of legs. */
+  robe?: boolean;
+  /** Half-transparent and faintly glowing in this colour. */
+  spectral?: number;
+  tiara?: boolean;
+  weapon: "longsword" | "rustblade" | "greatsword" | "rapier" | "scythe";
 }
 
 /** Joint angles the animator drives. All in radians. */
@@ -138,6 +146,20 @@ export const ATTACK_POSES: Record<string, [Pose, Pose]> = {
   ],
 };
 
+// The deeper bosses reuse these key poses for their own moves.
+Object.assign(ATTACK_POSES, {
+  flurry1: ATTACK_POSES.light1,
+  flurry2: ATTACK_POSES.light2,
+  flurry3: ATTACK_POSES.light3,
+  dash: ATTACK_POSES.thrust,
+  spin: ATTACK_POSES.sweep,
+  nova: ATTACK_POSES.stomp,
+  reap: ATTACK_POSES.sweep,
+  rise: ATTACK_POSES.overhead,
+  blinkStrike: ATTACK_POSES.sweep,
+  soulburst: ATTACK_POSES.stomp,
+});
+
 export const BLOCK_POSE = P({ shoulderR: [-1.25, 0, 0.35], elbowR: -0.9, wristR: 0.2, shoulderL: [-1.1, 0, -0.2], elbowL: -1.2, torsoYaw: 0.15 });
 export const PARRY_POSE = P({ shoulderR: [-1.65, 0, 0.95], elbowR: -0.3, wristR: 0.4, torsoYaw: 0.45, bodyPitch: -0.05 });
 export const STAGGER_POSE = P({ torsoPitch: -0.45, headPitch: -0.4, shoulderR: [-0.3, 0, -0.8], shoulderL: [-0.3, 0, 0.8], bodyPitch: -0.15, bodyY: -0.05, hipL: -0.3, kneeR: 0.4 });
@@ -186,11 +208,11 @@ export class CharacterRig {
       this.materials.push(m);
       return m;
     };
-    const skin = track(new MeshStandardMaterial({ color: opts.skin, map: skinTex.map, normalMap: skinTex.normalMap, roughness: 0.62 }));
+    const skin = track(new MeshPhysicalMaterial({ color: opts.skin, map: skinTex.map, normalMap: skinTex.normalMap, roughness: 0.58, sheen: 0.35, sheenRoughness: 0.6, sheenColor: new Color(0xffb8a0), specularIntensity: 0.45 }));
     const armor = track(
-      new MeshStandardMaterial({ color: opts.armor, map: metal.map, normalMap: metal.normalMap, roughnessMap: metal.roughnessMap, metalness: 0.85, roughness: 1, envMapIntensity: 1.2 }),
+      new MeshPhysicalMaterial({ color: opts.armor, map: metal.map, normalMap: metal.normalMap, roughnessMap: metal.roughnessMap, metalness: 0.85, roughness: 1, envMapIntensity: 1.2, clearcoat: 0.25, clearcoatRoughness: 0.45 }),
     );
-    const clothMat = track(new MeshStandardMaterial({ color: opts.cloth, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide }));
+    const clothMat = track(new MeshPhysicalMaterial({ color: opts.cloth, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide, sheen: 1, sheenRoughness: 0.75, sheenColor: new Color(opts.cloth).lerp(new Color(0xffffff), 0.35) }));
     const leatherMat = track(new MeshStandardMaterial({ color: 0x4a3322, map: leather.map, normalMap: leather.normalMap, roughnessMap: leather.roughnessMap, roughness: 1 }));
     this.weaponMaterial = track(
       new MeshStandardMaterial({ color: opts.metal, map: metal.map, normalMap: metal.normalMap, roughnessMap: metal.roughnessMap, metalness: 0.95, roughness: 1, emissive: new Color(0x000000) }),
@@ -203,7 +225,7 @@ export class CharacterRig {
       parent.add(mesh);
       return mesh;
     };
-    const thin = opts.hunched ? 0.78 : 1;
+    const thin = opts.hunched ? 0.78 : opts.slender ? 0.86 : 1;
 
     // The body pivots at its centre of mass so rolls and falls look right.
     this.bodyCenter = 0.92;
@@ -328,7 +350,7 @@ export class CharacterRig {
     }
 
     if (opts.cape !== undefined) {
-      const capeMat = track(new MeshStandardMaterial({ color: opts.cape, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide }));
+      const capeMat = track(new MeshPhysicalMaterial({ color: opts.cape, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide, sheen: 1, sheenRoughness: 0.7, sheenColor: new Color(opts.cape).lerp(new Color(0xffffff), 0.3) }));
       const capeGeo = new PlaneGeometry(0.5, 1.1, 4, 8).translate(0, -0.55, 0);
       // Let the cape drape: curve it around the back and flare it toward the hem.
       const pos = capeGeo.getAttribute("position");
@@ -391,6 +413,39 @@ export class CharacterRig {
     this.flask.visible = false;
     this.handL.add(this.flask);
 
+    if (opts.tiara) {
+      const gold = track(new MeshStandardMaterial({ color: 0xc09040, map: metal.map, normalMap: metal.normalMap, roughness: 0.6, metalness: 1 }));
+      add(this.head, new TorusGeometry(0.118, 0.01, 6, 28).rotateX(Math.PI / 2), gold, 0, 0.24, 0);
+      for (let i = -2; i <= 2; i++) add(this.head, new ConeGeometry(0.012, 0.06 - Math.abs(i) * 0.01, 4), gold, i * 0.035, 0.27, 0.11 - Math.abs(i) * 0.012);
+      // Long hair falling down the back.
+      const hair = track(new MeshPhysicalMaterial({ color: 0x1a0d0a, roughness: 0.5, side: DoubleSide, sheen: 0.8, sheenRoughness: 0.35, sheenColor: new Color(0x6a4a3a) }));
+      add(this.head, new SphereGeometry(0.125, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hair, 0, 0.18, -0.01);
+      add(this.head, new CylinderGeometry(0.1, 0.14, 0.45, 14, 1, true, Math.PI * 0.6, Math.PI * 0.8), hair, 0, -0.05, -0.04);
+    }
+    if (opts.robe) {
+      // A tattered robe reaching the ground; the legs inside it are hidden.
+      const robeMat = track(new MeshPhysicalMaterial({ color: opts.cloth, map: cloth.map, normalMap: cloth.normalMap, roughness: 0.95, side: DoubleSide, sheen: 1, sheenRoughness: 0.75, sheenColor: new Color(opts.cloth).lerp(new Color(0xffffff), 0.35) }));
+      const robe = new CylinderGeometry(0.24, 0.6, 1.0, 20, 4, true);
+      const rp = robe.getAttribute("position");
+      for (let i = 0; i < rp.count; i++) {
+        // Ragged hem.
+        if (rp.getY(i) < -0.45) rp.setY(i, rp.getY(i) + Math.sin(i * 2.3) * 0.08);
+      }
+      robe.computeVertexNormals();
+      add(this.hips, robe, robeMat, 0, -0.45, 0);
+      this.hipL.visible = false;
+      this.hipR.visible = false;
+    }
+    if (opts.spectral !== undefined) {
+      for (const m of this.materials) {
+        m.transparent = true;
+        m.opacity = 0.78;
+        m.emissive = new Color(opts.spectral);
+        m.emissiveIntensity = 0.35;
+        m.depthWrite = true;
+      }
+    }
+
     if (opts.hunched) this.torso.rotation.x = 0.35;
     this.root.scale.setScalar(s);
   }
@@ -398,8 +453,19 @@ export class CharacterRig {
   private buildWeapon(kind: RigOptions["weapon"], grip: Material, guard: Material): void {
     const w = this.weapon;
     const m = this.weaponMaterial;
-    const len = kind === "greatsword" ? 1.5 : kind === "rustblade" ? 0.75 : 0.95;
-    const width = kind === "greatsword" ? 0.11 : 0.055;
+    if (kind === "scythe") {
+      // A long haft held near its base, with a curved blade at the far end.
+      const haft = new Mesh(new CylinderGeometry(0.025, 0.03, 2.3, 10).rotateX(Math.PI / 2), grip);
+      haft.position.z = 0.75;
+      const blade = new Mesh(new TorusGeometry(0.55, 0.035, 4, 24, Math.PI * 0.55).scale(1, 1, 0.25), m);
+      blade.position.set(0.3, 0.05, 1.85);
+      blade.rotation.set(Math.PI / 2, 0, Math.PI * 0.15);
+      haft.castShadow = blade.castShadow = true;
+      w.add(haft, blade);
+      return;
+    }
+    const len = kind === "greatsword" ? 1.5 : kind === "rustblade" ? 0.75 : kind === "rapier" ? 1.05 : 0.95;
+    const width = kind === "greatsword" ? 0.11 : kind === "rapier" ? 0.022 : 0.055;
     const add = (geo: ConstructorParameters<typeof Mesh>[0], mat: Material, z: number) => {
       const mesh = new Mesh(geo, mat);
       mesh.position.z = z;

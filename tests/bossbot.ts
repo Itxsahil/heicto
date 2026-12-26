@@ -1,17 +1,18 @@
 import type { Action } from "../src/input/actions";
 import { DT, enterArena, frame, makeGame, removeEnemies } from "./helpers";
 import { makeRng, yawOf } from "../src/core/math";
+import { DEFAULT_SEED } from "../src/core/Game";
 
 /** A simple bot that fights the King the way a careful player would. Returns the result. */
-export function botFight(seed: number, maxSeconds = 300, style: "careful" | "human" | "greedy" = "careful") {
+export function botFight(seed: number, maxSeconds = 300, style: "careful" | "human" | "greedy" = "careful", level = 1) {
   let r = seed * 9973;
   const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
   let plannedAt = -1;
   let plannedMove: unknown = null;
-  const g = makeGame();
+  const g = makeGame(DEFAULT_SEED, level);
   // The seed varies the fight (the King's choices), not the world.
   g.rng = makeRng(seed);
-  removeEnemies(g, [g.king]);
+  removeEnemies(g, [g.boss]);
   enterArena(g);
   let deaths = 0;
   g.events.on("playerDied", () => deaths++);
@@ -20,10 +21,10 @@ export function botFight(seed: number, maxSeconds = 300, style: "careful" | "hum
   for (let i = 0; i < steps; i++) {
     const t = i * DT;
     const p = g.player;
-    const k = g.king;
+    const k = g.boss;
     if (!k.alive || deaths > 0) break;
     const press: Action[] = [];
-    if (!p.lockTarget && g.kingBrain.awake) press.push("lockOn");
+    if (!p.lockTarget && g.bossBrain.awake) press.push("lockOn");
     const d = p.distanceTo(k);
     const move = k.attack.move;
     const phase = k.attack.phase;
@@ -51,5 +52,5 @@ export function botFight(seed: number, maxSeconds = 300, style: "careful" | "hum
     g.cameraYaw = yawOf(k.position.x - p.position.x, k.position.z - p.position.z);
     g.update(DT, frame({ move: [mx, my], press }));
   }
-  return { won: !g.king.alive, deaths, kingHp: Math.round(g.king.vitals.hp), playerHp: Math.round(g.player.vitals.hp), flasks: g.player.flasks, time: Math.round(g.playTime) };
+  return { won: !g.boss.alive, deaths, kingHp: Math.round(g.boss.vitals.hp), playerHp: Math.round(g.player.vitals.hp), flasks: g.player.flasks, time: Math.round(g.playTime) };
 }

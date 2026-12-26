@@ -21,6 +21,8 @@ export interface GameEvents {
   bossPhaseChanged: { boss: Enemy; phase: number };
   bossDefeated: { boss: Enemy; kind: string };
   bossReset: { boss: Enemy };
+  bossSummon: { boss: Enemy; count: number };
+  bossBlink: { boss: Enemy; phase: "vanish" | "appear" };
   rested: { sanctuaryId: string; firstTime: boolean };
   itemGained: { itemId: string; count: number };
   aetherGained: { amount: number };

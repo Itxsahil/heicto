@@ -1,4 +1,5 @@
 import type { GameEvents } from "../core/events";
+import { bossForLevel } from "../ai/bosses";
 import { alongPath, ordinal, type Layout } from "../world/layout";
 
 export interface ObjectiveDef {
@@ -39,14 +40,13 @@ export function questsFor(L: Layout): QuestDef[] {
       summary: first
         ? "You woke at a dead sanctuary with no name and no memory. The path north leads through the Whispering Glade " +
           "to the Sunken Courtyard, where something old still keeps a vow nobody remembers making."
-        : "The courtyard floor gave way and you fell into another glade, older and darker. Somewhere ahead an echo of the King " +
-          "has taken up the same vow, and he is stronger for it.",
+        : `The courtyard floor gave way and you fell into another glade, older and darker. Ahead, in another sunken courtyard, ${bossForLevel(L.level).title} waits.`,
       objectives: [
         { id: "kindle", text: `Kindle the ${L.sanctuary.name}`, count: 1, on: "rested", match: matchSanctuary(L.sanctuary.id), marker: { x: L.sanctuary.x, z: L.sanctuary.z } },
         { id: "thralls", text: "Clear the Whispering Glade of Hollow Thralls", count: 4, on: "enemyKilled", match: matchKind("hollow-thrall"), marker: mid },
         { id: "satchel", text: "Recover the lost pilgrim's satchel in the ruined chapel", optional: true, count: 1, on: "lootFound", match: matchLoot(L.satchel.id), marker: { x: L.satchel.x, z: L.satchel.z } },
         { id: "inscriptions", text: "Read the weathered inscriptions", optional: true, count: L.loreStones.length, on: "loreRead" },
-        { id: "king", text: first ? "Face what waits in the Sunken Courtyard" : "Silence the King's echo in the courtyard", count: 1, on: "bossDefeated", match: matchKind("forgotten-king"), marker: { x: L.arena.x, z: L.arena.z } },
+        { id: "boss", text: bossForLevel(L.level).objective, count: 1, on: "bossDefeated", marker: { x: L.arena.x, z: L.arena.z } },
       ],
       rewards: { aether: 1000 * L.level, items: [] },
     },

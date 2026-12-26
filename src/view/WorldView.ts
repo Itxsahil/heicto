@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  NormalBlending,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
@@ -41,20 +42,30 @@ import { barkMaps, groundMaps, leafMaps, rockMaps, stoneMaps, waterNormals } fro
 import { WORLD, type Layout } from "../world/layout";
 import { distToPath } from "../world/Terrain";
 import type { GraphicsSettings } from "../app/settings";
+import type { BossSpec } from "../ai/bosses";
 
-const SUN_DIR = new Vector3().setFromSphericalCoords(1, MathUtils.degToRad(82), MathUtils.degToRad(215));
-const FOG_COLOR = new Color(0x8c8fa0);
+export type Theme = BossSpec["arena"];
 
-/** The dusk sky. Also rendered once into an environment map so metal, water and skin reflect it. */
-export function makeSky(): Sky {
+/** Direction toward the sun (or the moon, at night). */
+function sunDir(theme: Theme): Vector3 {
+  return new Vector3().setFromSphericalCoords(1, MathUtils.degToRad(90 - theme.sunElevation), MathUtils.degToRad(215));
+}
+
+/** The light source used for shading: at night the moon stands higher than the sunken sun. */
+function lightDir(theme: Theme): Vector3 {
+  return new Vector3().setFromSphericalCoords(1, MathUtils.degToRad(90 - (theme.sunElevation < 0 ? 28 : Math.max(8, theme.sunElevation))), MathUtils.degToRad(theme.sunElevation < 0 ? 140 : 215));
+}
+
+/** Each depth's sky. Also rendered once into an environment map so metal, water and skin reflect it. */
+export function makeSky(theme: Theme): Sky {
   const sky = new Sky();
   sky.scale.setScalar(4000);
   const u = sky.material.uniforms;
-  u.turbidity.value = 8;
-  u.rayleigh.value = 2.2;
+  u.turbidity.value = theme.turbidity;
+  u.rayleigh.value = theme.sunElevation < 0 ? 0.6 : 2.2;
   u.mieCoefficient.value = 0.006;
   u.mieDirectionalG.value = 0.86;
-  u.sunPosition.value.copy(SUN_DIR).multiplyScalar(1000);
+  u.sunPosition.value.copy(sunDir(theme)).multiplyScalar(1000);
   return sky;
 }
 
@@ -80,6 +91,9 @@ export class WorldView {
   private runeMaterials: MeshStandardMaterial[] = [];
   private time = 0;
   private readonly L: Layout;
+  private readonly theme: Theme;
+  private readonly lightDir: Vector3;
+  private arenaParticles: Points | null = null;
 
   constructor(
     private scene: Scene,
@@ -87,15 +101,19 @@ export class WorldView {
     gfx: GraphicsSettings,
   ) {
     this.L = game.layout;
-    scene.fog = new FogExp2(FOG_COLOR, 0.0105);
-    scene.background = FOG_COLOR.clone();
+    this.theme = game.bossSpec.arena;
+    const night = this.theme.sunElevation < 0;
+    this.lightDir = lightDir(this.theme);
+    const fog = new Color(this.theme.fog);
+    scene.fog = new FogExp2(fog, night ? 0.013 : 0.0105);
+    scene.background = fog.clone();
 
-    scene.add(makeSky());
+    scene.add(makeSky(this.theme));
 
-    this.hemi = new HemisphereLight(0xa9b8d8, 0x3b3223, 1.1);
+    this.hemi = new HemisphereLight(night ? 0x5a6a90 : 0xa9b8d8, 0x2b2620, night ? 0.8 : 1.1);
     scene.add(this.hemi);
-    this.sun = new DirectionalLight(0xffcf9e, 2.6);
-    this.sun.position.copy(SUN_DIR).multiplyScalar(80);
+    this.sun = new DirectionalLight(night ? 0x9fb4ff : this.theme.sunElevation < 5 ? 0xffb080 : 0xffcf9e, night ? 1.2 : 2.6);
+    this.sun.position.copy(this.lightDir).multiplyScalar(80);
     this.sun.castShadow = gfx.shadows > 0;
     if (gfx.shadows > 0) {
       this.sun.shadow.mapSize.set(gfx.shadows, gfx.shadows);
@@ -118,6 +136,7 @@ export class WorldView {
     this.buildChapel();
     this.buildArena();
     this.buildLoreStones();
+    this.buildArenaTouches();
 
     const sanct = this.buildSanctuary();
     this.sanctuaryFlame = sanct.flame;
@@ -523,6 +542,51 @@ export class WorldView {
     this.scene.add(floor, throne);
   }
 
+  /** Each boss marks its courtyard: banners in its colours and drifting embers, petals or ghost lights. */
+  private buildArenaTouches(): void {
+    const A = this.L.arena;
+    const t = this.game.terrain;
+    const bannerMat = new MeshStandardMaterial({ color: this.theme.banner, side: DoubleSide, roughness: 0.9 });
+    const cloth = new PlaneGeometry(1.1, 3.2, 1, 6);
+    const cp = cloth.getAttribute("position");
+    for (let i = 0; i < cp.count; i++) {
+      // Torn bottom edge and a slight curl.
+      if (cp.getY(i) < -1.5) cp.setY(i, cp.getY(i) + (i % 2) * 0.35);
+      cp.setZ(i, Math.sin(cp.getY(i) * 1.5) * 0.06);
+    }
+    cloth.computeVertexNormals();
+    for (const p of this.game.props) {
+      if (p.kind !== "pillar" || Math.hypot(p.x - A.x, p.z - A.z) > A.radius + 1) continue;
+      const b = new Mesh(cloth, bannerMat);
+      const inward = Math.atan2(A.x - p.x, A.z - p.z);
+      b.position.set(p.x + Math.sin(inward) * 0.72, p.y + 4.2, p.z + Math.cos(inward) * 0.72);
+      b.rotation.y = inward;
+      b.castShadow = true;
+      this.scene.add(b);
+    }
+    const count = 160;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * A.radius;
+      pos[i * 3] = A.x + Math.cos(a) * r;
+      pos[i * 3 + 1] = t.heightAt(A.x, A.z) + Math.random() * 6;
+      pos[i * 3 + 2] = A.z + Math.sin(a) * r;
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(pos, 3));
+    const kind = this.theme.particles;
+    const color = kind === "petals" ? 0xc01a2a : kind === "wisps" ? 0x8ae8ff : 0xffa050;
+    this.arenaParticles = new Points(
+      geo,
+      new PointsMaterial({ color, size: kind === "petals" ? 0.12 : 0.09, transparent: true, opacity: 0.85, blending: kind === "petals" ? NormalBlending : AdditiveBlending, depthWrite: false }),
+    );
+    this.scene.add(this.arenaParticles);
+    const accent = new PointLight(this.theme.accent, 8, 30, 2);
+    accent.position.set(A.x, t.heightAt(A.x, A.z) + 6, A.z);
+    this.scene.add(accent);
+  }
+
   private buildLoreStones(): void {
     const t = this.game.terrain;
     const stone = this.stoneMaterial(0x6f6c66);
@@ -693,7 +757,7 @@ export class WorldView {
     // Keep the shadow area centred on the player.
     const p = g.player.position;
     this.sun.target.position.copy(p);
-    this.sun.position.copy(p).addScaledVector(SUN_DIR, 80);
+    this.sun.position.copy(p).addScaledVector(this.lightDir, 80);
 
     // Sanctuary fire: a dim ember until kindled, then a living flame.
     const lit = g.kindled.has(this.L.sanctuary.id);
@@ -724,7 +788,7 @@ export class WorldView {
     // Fog gate: faint before the fight, burning bright while it holds you in, gone after victory.
     const gateMat = this.fogGate.material as MeshBasicMaterial;
     this.fogGate.visible = !g.bossDefeated;
-    gateMat.color.setHex(g.bossFightActive ? 0xffb070 : 0xdfe6ff);
+    gateMat.color.setHex(g.bossFightActive ? this.theme.accent : 0xdfe6ff);
     gateMat.opacity = (g.bossFightActive ? 0.55 : 0.28) + Math.sin(tm * 2.4) * 0.08;
 
     this.satchel.visible = !g.lootTaken.has(this.L.satchel.id);
@@ -756,6 +820,21 @@ export class WorldView {
     });
     (this.springGlow.material as MeshBasicMaterial).opacity = 0.18 + Math.sin(tm * 1.7) * 0.08;
 
+    if (this.arenaParticles) {
+      const ap = this.arenaParticles.geometry.getAttribute("position") as BufferAttribute;
+      const A = this.L.arena;
+      const floor = A.floorHeight;
+      const falling = this.theme.particles === "petals";
+      for (let i = 0; i < ap.count; i++) {
+        let y = ap.getY(i) + dt * (falling ? -0.5 : 0.35) * (0.6 + (i % 4) * 0.2);
+        if (y > floor + 7) y = floor + 0.2;
+        if (y < floor) y = floor + 7;
+        ap.setY(i, y);
+        ap.setX(i, ap.getX(i) + Math.sin(tm * 0.8 + i) * dt * 0.4);
+      }
+      ap.needsUpdate = true;
+    }
+
     this.rift.visible = g.bossDefeated;
     if (this.rift.visible) this.rift.children[1].rotation.z = tm * 0.8;
 
@@ -767,7 +846,7 @@ export class WorldView {
     }
 
     // Area-attack telegraph: a red ring grows under the King during his stomp wind-up.
-    const king = g.king;
+    const king = g.boss;
     const ringMat = this.stompRing.material as MeshBasicMaterial;
     if (king.active && king.alive && king.attack.move?.shape === "circle" && king.attack.phase === "windup") {
       const t = king.attack.phaseProgress;

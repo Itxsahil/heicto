@@ -158,7 +158,7 @@ describe("death", () => {
 describe("the Forgotten King", () => {
   function atArena() {
     const g = makeGame();
-    removeEnemies(g, [g.king]);
+    removeEnemies(g, [g.boss]);
     return g;
   }
 
@@ -186,11 +186,11 @@ describe("the Forgotten King", () => {
     let defeated = 0;
     g.events.on("bossPhaseChanged", (e) => (phase = e.phase));
     g.events.on("bossDefeated", () => defeated++);
-    g.king.vitals.hp = g.king.vitals.maxHp * 0.49;
+    g.boss.vitals.hp = g.boss.vitals.maxHp * 0.49;
     run(g, 0.2);
     expect(phase).toBe(2);
-    expect(g.king.invulnerable).toBe(true);
-    g.king.vitals.hp = 0;
+    expect(g.boss.invulnerable).toBe(true);
+    g.boss.vitals.hp = 0;
     run(g, 0.5);
     expect(defeated).toBe(1);
     expect(g.bossDefeated).toBe(true);
@@ -201,10 +201,10 @@ describe("the Forgotten King", () => {
   it("uses all four of its attacks across a long fight", () => {
     const g = atArena();
     enterArena(g);
-    g.king.vitals.hp = g.king.vitals.maxHp * 0.45; // straight to phase two
+    g.boss.vitals.hp = g.boss.vitals.maxHp * 0.45; // straight to phase two
     const seen = new Set<string>();
     g.events.on("telegraph", (e) => {
-      if (e.actor === g.king && g.king.attack.move) seen.add(g.king.attack.move.id);
+      if (e.actor === g.boss && g.boss.attack.move) seen.add(g.boss.attack.move.id);
     });
     // Keep the player alive and moving around so every range comes up.
     // Alternate between moving around and standing close, so every range comes up.
@@ -217,14 +217,35 @@ describe("the Forgotten King", () => {
     expect([...seen].sort()).toEqual(["overhead", "stomp", "sweep", "thrust"]);
   });
 
+  it("only his body blocks the player, so you can step right up to him", () => {
+    const g = atArena();
+    enterArena(g);
+    // Freeze him mid-fight, not attacking, and walk straight at him.
+    g.boss.active = true;
+    const target = g.boss.position.clone();
+    for (let i = 0; i < 400; i++) {
+      g.boss.attack.cancel();
+      g.boss.position.copy(target);
+      g.boss.vitals.hp = g.boss.vitals.maxHp;
+      const p = g.player.position;
+      g.cameraYaw = Math.atan2(target.x - p.x, target.z - p.z);
+      g.player.vitals.hp = g.player.vitals.maxHp;
+      g.update(DT, frame({ move: [0, 1] }));
+      g.boss.position.copy(target);
+    }
+    const d = Math.hypot(g.player.position.x - target.x, g.player.position.z - target.z);
+    expect(d).toBeLessThan(g.player.radius + g.boss.radius + 0.1);
+    expect(g.boss.radius).toBeLessThan(0.8);
+  });
+
   it("returns to his throne at full health if the player dies", () => {
     const g = atArena();
     enterArena(g);
     run(g, 3);
-    g.king.vitals.hp = 900;
+    g.boss.vitals.hp = 900;
     g.player.vitals.damage(9999);
     run(g, 4);
-    expect(g.king.vitals.hp).toBe(g.king.vitals.maxHp);
+    expect(g.boss.vitals.hp).toBe(g.boss.vitals.maxHp);
     expect(g.bossFightActive).toBe(false);
   });
 });
@@ -256,7 +277,7 @@ describe("saving and loading", () => {
 
   it("a save made mid-boss-fight puts you back at the start, not inside the arena", () => {
     const g = makeGame();
-    removeEnemies(g, [g.king]);
+    removeEnemies(g, [g.boss]);
     enterArena(g);
     expect(g.bossFightActive).toBe(true);
     const d = g.toSaveData();

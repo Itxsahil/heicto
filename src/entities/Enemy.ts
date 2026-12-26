@@ -1,11 +1,12 @@
 import { Vector3 } from "three";
+import { BOSSES } from "../ai/bosses";
 import { KING_MOVES, THRALL_MOVES, type AttackMove } from "../combat/moves";
 import type { EventBus } from "../core/events";
 import { angleDiff, yawOf } from "../core/math";
 import { Actor } from "./Actor";
 import type { Player } from "./Player";
 
-export type EnemyKind = "hollow-thrall" | "forgotten-king";
+export type EnemyKind = "hollow-thrall" | "wraith-shade" | "forgotten-king" | "blood-empress" | "eternal-wraith";
 
 export interface EnemyDef {
   kind: EnemyKind;
@@ -43,22 +44,25 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     drops: [{ id: "hollow-bone", count: 1, chance: 0.6 }],
     boss: false,
   },
-  "forgotten-king": {
-    kind: "forgotten-king",
-    name: "The Forgotten King",
-    maxHp: 2200,
-    maxPoise: 180,
-    staggerDuration: 1.4,
-    damage: 62,
-    walkSpeed: 2.3,
-    runSpeed: 3.2,
-    radius: 1.0,
-    height: 3.4,
-    aggroRange: 0,
-    aether: 2500,
-    drops: [{ id: "crown-shard", count: 1, chance: 1 }],
-    boss: true,
+  "wraith-shade": {
+    kind: "wraith-shade",
+    name: "Shade",
+    maxHp: 90,
+    maxPoise: 20,
+    staggerDuration: 0.8,
+    damage: 34,
+    walkSpeed: 1.8,
+    runSpeed: 4.0,
+    radius: 0.4,
+    height: 1.7,
+    aggroRange: 40,
+    aether: 40,
+    drops: [],
+    boss: false,
   },
+  "forgotten-king": BOSSES["forgotten-king"].def,
+  "blood-empress": BOSSES["blood-empress"].def,
+  "eternal-wraith": BOSSES["eternal-wraith"].def,
 };
 
 /** Limits how many regular enemies may swing at the player at once, so group fights stay fair. */

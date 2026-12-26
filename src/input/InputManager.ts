@@ -15,6 +15,7 @@ export const KEY_BINDINGS: Record<string, Action> = {
   KeyP: "pause",
   KeyI: "inventory",
   KeyJ: "journal",
+  KeyM: "map",
   KeyC: "block",
 };
 
@@ -31,6 +32,7 @@ const PAD_BUTTONS: [number, Action][] = [
   [10, "sprint"], // left stick click
   [9, "pause"], // Start
   [8, "inventory"], // Back
+  [12, "map"], // D-pad up
 ];
 
 /**

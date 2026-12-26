@@ -412,7 +412,7 @@ export class Menus {
         toggle("Camera shake", s.cameraShake, (v) => (s.cameraShake = v)),
         select("Touch controls", s.showTouchControls, [["auto", "Automatic"], ["on", "Always on"], ["off", "Off"]], (v) => (s.showTouchControls = v)),
         el("h3", { class: "section", text: "Display" }),
-        select<GraphicsPreset>("Graphics quality (applies after reload)", s.graphics, [["low", "Low (phones)"], ["medium", "Medium"], ["high", "High"]], (v) => (s.graphics = v)),
+        select<GraphicsPreset>("Graphics quality (applies after reload)", s.graphics, [["low", "Low (phones)"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra (strong graphics card)"]], (v) => (s.graphics = v)),
         slider("Text size", s.textScale, 0.8, 1.5, 0.05, (v) => (s.textScale = v)),
         toggle("Story subtitles", s.subtitles, (v) => (s.subtitles = v)),
       ),
@@ -448,6 +448,7 @@ export class Menus {
             ["R", "Drink Ember Flask"],
             ["E", "Use, rest, read"],
             ["I / J", "Inventory / Journal"],
+            ["M", "Full map"],
             ["Esc or P", "Pause"],
           ]),
         ),
@@ -464,9 +465,10 @@ export class Menus {
             ["A", "Use"],
             ["X", "Flask"],
             ["Start / Back", "Pause / inventory"],
+            ["D-pad up", "Full map"],
           ]),
           el("h3", { class: "section", text: "Touch" }),
-          el("p", { class: "hint", text: "Left side of the screen moves, right side looks. Buttons on the right attack, roll, block, parry, lock on and drink." }),
+          el("p", { class: "hint", text: "Left side of the screen moves, right side looks. Buttons on the right attack, roll, block, parry, lock on and drink. Tap the minimap for the full map." }),
         ),
       ),
       this.backRow(),
@@ -476,7 +478,7 @@ export class Menus {
   private victory(): void {
     const g = this.game();
     this.panel.append(
-      this.heading("Great Foe Vanquished", g?.king.name ?? "The Forgotten King"),
+      this.heading("Great Foe Vanquished", g?.boss.name ?? "The Forgotten King"),
       el(
         "div",
         { class: "intro" },

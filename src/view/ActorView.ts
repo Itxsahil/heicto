@@ -22,6 +22,9 @@ import {
 export const RIGS: Record<string, RigOptions> = {
   player: { scale: 1, skin: 0xc99a7c, armor: 0x9ea3ab, cloth: 0x4a3a30, metal: 0xd6d9de, cape: 0x2c3a5a, hood: true, weapon: "longsword" },
   "hollow-thrall": { scale: 0.98, skin: 0x7d8670, armor: 0x5a4a3c, cloth: 0x3a352c, metal: 0x8a5a3a, eyeGlow: 0x9fe0ff, hunched: true, weapon: "rustblade" },
+  "blood-empress": { scale: 1.12, skin: 0xd8b8a8, armor: 0x7a1820, cloth: 0x3a0a10, metal: 0xd8d2d8, cape: 0x8a0e18, tiara: true, slender: true, eyeGlow: 0xff3a3a, weapon: "rapier" },
+  "eternal-wraith": { scale: 1.55, skin: 0x9aa8b8, armor: 0x2a3440, cloth: 0x1a2230, metal: 0xb8d8e8, hood: true, robe: true, spectral: 0x4ac8ff, eyeGlow: 0x7ae8ff, weapon: "scythe" },
+  "wraith-shade": { scale: 1, skin: 0x8898a8, armor: 0x202a34, cloth: 0x141a22, metal: 0x9ab8c8, hood: true, robe: true, spectral: 0x4ac8ff, eyeGlow: 0x7ae8ff, weapon: "rustblade" },
   "forgotten-king": { scale: 1.9, skin: 0x8a8578, armor: 0x55565e, cloth: 0x3a2a24, metal: 0xa8adb5, cape: 0x6a1616, crown: true, eyeGlow: 0xffb050, weapon: "greatsword" },
 };
 
@@ -66,6 +69,11 @@ export class ActorView {
     p.bodyPitch = lerp(0, -1.45, t);
     p.bodyY = lerp(0, -0.7, t);
     return p;
+  }
+
+  /** Robed spirits float a little above the ground. */
+  private hover(e: Enemy): void {
+    if (RIGS[e.kind]?.robe) this.rig.root.position.y += 0.25 + Math.sin(this.time * 2) * 0.08;
   }
 
   private updatePlayer(p: Player, dt: number): void {
@@ -134,9 +142,13 @@ export class ActorView {
       rig.setEyeGlow(0);
       return;
     }
-    rig.setOpacity(1);
-
     const brainState = e.brain.state;
+    // Fade out while the Wraith blinks.
+    rig.setOpacity(brainState === "blink" ? 0.08 : RIGS[e.kind]?.spectral !== undefined ? 0.78 : 1);
+    if (brainState === "backstep") {
+      rig.apply(mixPose(STAGGER_POSE, neutralPose(), 0.5), 20, dt);
+      return;
+    }
     if (e.def.boss) {
       if (brainState === "dormant") {
         rig.apply(KNEEL_POSE, 6, dt);
@@ -180,6 +192,9 @@ export class ActorView {
     }
     rig.setWeaponGlow(e.phase === 2 ? 0.25 : 0, 0xff3010);
     rig.setEyeGlow(e.phase === 2 ? 2 : 1);
-    rig.apply(locomotionPose(this.walkPhase, e.gait), 10, dt);
+    // Bosses carry their weapon low and out to the side between attacks, so it never sits in your way.
+    const base = e.def.boss ? { ...neutralPose(), shoulderR: [-0.05, 0, -0.38] as [number, number, number], wristR: 1.45 } : neutralPose();
+    rig.apply(locomotionPose(this.walkPhase, e.gait, base), 10, dt);
+    this.hover(e);
   }
 }

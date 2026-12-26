@@ -1,6 +1,6 @@
 /** Player settings, saved separately from game progress. */
 
-export type GraphicsPreset = "low" | "medium" | "high";
+export type GraphicsPreset = "low" | "medium" | "high" | "ultra";
 
 export interface GraphicsSettings {
   /** Shadow map size, 0 for no shadows. */
@@ -10,12 +10,19 @@ export interface GraphicsSettings {
   grass: number;
   bloom: boolean;
   antialias: boolean;
+  /** Film-style colour grade, vignette and grain. Cheap. */
+  grade: boolean;
+  /** Ambient occlusion: soft contact shadows in corners and under feet. Costly. */
+  ao: boolean;
+  /** Depth of field: the far distance softens. Costly. */
+  dof: boolean;
 }
 
 export const GRAPHICS: Record<GraphicsPreset, GraphicsSettings> = {
-  low: { shadows: 0, maxPixelRatio: 1, grass: 0, bloom: false, antialias: false },
-  medium: { shadows: 1024, maxPixelRatio: 1.5, grass: 2500, bloom: false, antialias: true },
-  high: { shadows: 2048, maxPixelRatio: 2, grass: 6000, bloom: true, antialias: true },
+  low: { shadows: 0, maxPixelRatio: 1, grass: 0, bloom: false, antialias: false, grade: false, ao: false, dof: false },
+  medium: { shadows: 1024, maxPixelRatio: 1.5, grass: 2500, bloom: false, antialias: true, grade: true, ao: false, dof: false },
+  high: { shadows: 2048, maxPixelRatio: 2, grass: 6000, bloom: true, antialias: true, grade: true, ao: true, dof: false },
+  ultra: { shadows: 4096, maxPixelRatio: 2, grass: 9000, bloom: true, antialias: true, grade: true, ao: true, dof: true },
 };
 
 export interface Settings {
@@ -36,7 +43,11 @@ export interface Settings {
   cameraShake: boolean;
   showTouchControls: "auto" | "on" | "off";
   subtitles: boolean;
+  /** Bumped when a default changes, so older saved settings can be carried forward. */
+  version?: number;
 }
+
+const SETTINGS_VERSION = 2;
 
 const KEY = "mythos.settings";
 
@@ -56,11 +67,12 @@ export function defaultSettings(): Settings {
     verticalSensitivity: 0.8,
     lookSmoothing: 0.25,
     invertY: false,
-    graphics: touch ? "low" : "medium",
+    graphics: touch ? "low" : "high",
     textScale: 1,
     cameraShake: true,
     showTouchControls: "auto",
     subtitles: true,
+    version: SETTINGS_VERSION,
   };
 }
 
@@ -73,7 +85,10 @@ export function loadSettings(): Settings {
     // Older builds had one "camera sensitivity" for everything; carry it over to the mouse.
     if (saved.cameraSensitivity !== undefined && saved.mouseSensitivity === undefined) saved.mouseSensitivity = saved.cameraSensitivity;
     delete saved.cameraSensitivity;
-    return { ...base, ...saved };
+    if (saved.graphics && !(saved.graphics in GRAPHICS)) delete saved.graphics;
+    // Before version 2, computers defaulted to Medium. Move them up to the new default once.
+    if ((saved.version ?? 1) < 2 && saved.graphics === "medium" && !isTouchDevice()) saved.graphics = "high";
+    return { ...base, ...saved, version: SETTINGS_VERSION };
   } catch {
     return base;
   }

@@ -327,7 +327,7 @@ export class Player extends Actor {
 
   private lunge(speed: number): void {
     // Don't slide through a locked target.
-    if (this.lockTarget && this.distanceTo(this.lockTarget) < this.radius + this.lockTarget.radius + 0.6) return;
+    if (this.lockTarget && this.distanceTo(this.lockTarget) < this.radius + this.lockTarget.radius + 0.15) return;
     this.moveVelocity.set(Math.sin(this.yaw) * speed, 0, Math.cos(this.yaw) * speed);
   }
 

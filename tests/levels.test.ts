@@ -54,12 +54,12 @@ describe("random levels", () => {
 
   it("opens a rift after the boss that leads to a new, harder world with the same character", () => {
     const g = new Game({ terrain: terrainFor(5) });
-    removeEnemies(g, [g.king]);
+    removeEnemies(g, [g.boss]);
     g.player.aether = 1234;
     g.player.attributes.vitality = 14;
     g.giveItem("hollow-bone", 4);
-    g.king.vitals.hp = 0;
-    g.kingBrain.wake(g.king, { player: g.player, events: g.events, tokens: g.tokens, rng: g.rng });
+    g.boss.vitals.hp = 0;
+    g.bossBrain.wake(g.boss, { player: g.player, events: g.events, tokens: g.tokens, rng: g.rng });
     run(g, 0.2);
     expect(g.bossDefeated).toBe(true);
     const rift = g.interactables.find((i) => i.kind === "rift");
@@ -82,7 +82,9 @@ describe("random levels", () => {
     expect(next.bossDefeated).toBe(false);
     expect(next.thralls[0].def.maxHp).toBeGreaterThan(g.thralls[0].def.maxHp);
     expect(next.thralls.length).toBeGreaterThan(g.thralls.length);
-    expect(next.king.name).toContain("Second Depth");
+    // Each depth has its own boss.
+    expect(next.boss.kind).toBe("blood-empress");
+    expect(next.boss.kind).not.toBe(g.boss.kind);
     // The player stands at the new start, not where they were in the old world.
     expect(Math.hypot(next.player.position.x - next.start.x, next.player.position.z - next.start.z)).toBeLessThan(0.01);
     // The journal carries over.
@@ -122,5 +124,74 @@ describe("random levels", () => {
     expect(back.player.aether).toBe(555);
     expect(back.player.maxFlasks).toBe(3);
     expect(Math.hypot(back.player.position.x - back.start.x, back.player.position.z - back.start.z)).toBeLessThan(0.01);
+  });
+});
+
+describe("bosses by depth", () => {
+  it("puts a different boss in each of the first three depths, each with its own attacks", async () => {
+    const { bossForLevel } = await import("../src/ai/bosses");
+    const kinds = [1, 2, 3].map((l) => bossForLevel(l).kind);
+    expect(new Set(kinds).size).toBe(3);
+    const moves = [1, 2, 3].map((l) => bossForLevel(l).rules.map((r) => r.move.id).join());
+    expect(new Set(moves).size).toBe(3);
+    expect(bossForLevel(4).kind).toBe(bossForLevel(1).kind);
+  });
+
+  it("the Eternal Wraith vanishes and reappears behind the player, and calls shades in phase two", () => {
+    const g = new Game({ terrain: terrainFor(7, 3) });
+    expect(g.boss.kind).toBe("eternal-wraith");
+    removeEnemies(g, [g.boss]);
+    const A = g.layout.arena;
+    g.player.respawnAt(A.x + (A.gate.x - A.x) * 0.4, 0, A.z + (A.gate.z - A.z) * 0.4, 0);
+    g.update(1 / 60, frame());
+    expect(g.bossBrain.awake).toBe(true);
+    let blinks = 0;
+    let appearedBehind = false;
+    g.events.on("bossBlink", (e) => {
+      if (e.phase === "appear") {
+        blinks++;
+        const p = g.player;
+        const toBoss = Math.atan2(g.boss.position.x - p.position.x, g.boss.position.z - p.position.z);
+        appearedBehind ||= Math.abs(Math.atan2(Math.sin(toBoss - p.yaw), Math.cos(toBoss - p.yaw))) > Math.PI / 2;
+      }
+    });
+    // Keep the player far away so it blinks.
+    run(g, 30, () => {
+      g.player.vitals.hp = g.player.vitals.maxHp;
+      const p = g.player.position;
+      const away = Math.atan2(p.x - g.boss.position.x, p.z - g.boss.position.z);
+      g.cameraYaw = away;
+      return frame({ move: [0, 1] });
+    });
+    expect(blinks).toBeGreaterThan(0);
+    expect(appearedBehind).toBe(true);
+    g.boss.vitals.hp = g.boss.vitals.maxHp * 0.45;
+    // The phase change waits until any attack in progress finishes.
+    run(g, 4, () => {
+      g.player.vitals.hp = g.player.vitals.maxHp;
+      return frame();
+    });
+    expect(g.summons.length).toBe(2);
+    g.boss.vitals.hp = 0;
+    run(g, 0.2, () => frame());
+    expect(g.summons.every((s) => !s.alive)).toBe(true);
+  });
+
+  it("the Blood Empress strings fast combos together", () => {
+    const g = new Game({ terrain: terrainFor(7, 2) });
+    expect(g.boss.kind).toBe("blood-empress");
+    removeEnemies(g, [g.boss]);
+    const A = g.layout.arena;
+    g.player.respawnAt(A.x + (A.gate.x - A.x) * 0.4, 0, A.z + (A.gate.z - A.z) * 0.4, 0);
+    const seen: string[] = [];
+    g.events.on("telegraph", (e) => {
+      if (e.actor === g.boss && g.boss.attack.move) seen.push(g.boss.attack.move.id);
+    });
+    run(g, 40, () => {
+      g.player.vitals.hp = g.player.vitals.maxHp;
+      return frame();
+    });
+    expect(seen).toContain("flurry2");
+    expect(seen.some((m) => m === "dash" || m === "spin")).toBe(true);
   });
 });

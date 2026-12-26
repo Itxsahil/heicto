@@ -156,8 +156,8 @@ export class Hud {
       this.objective.textContent = `${cur.objective.text}${count}`;
     } else this.objective.textContent = game.bossDefeated ? "The courtyard is quiet. More of Aethrion awaits in later chapters." : "";
 
-    const boss = game.king;
-    const showBoss = game.bossFightActive || (boss.active && !boss.alive && boss.deadTime < 3 && game.kingBrain.state !== "dormant");
+    const boss = game.boss;
+    const showBoss = game.bossFightActive || (boss.active && !boss.alive && boss.deadTime < 3 && game.bossBrain.state !== "dormant");
     this.bossWrap.classList.toggle("show", showBoss);
     if (showBoss) {
       this.bossName.textContent = boss.name;

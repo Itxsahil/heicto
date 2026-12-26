@@ -12,7 +12,8 @@ export type Action =
   | "sprint"
   | "pause"
   | "inventory"
-  | "journal";
+  | "journal"
+  | "map";
 
 export interface InputFrame {
   /** Movement on the stick, x = right, y = forward, each in [-1, 1]. */

@@ -110,7 +110,7 @@ describe("QuestManager", () => {
     events.emit("rested", { sanctuaryId: "first-embers", firstTime: true });
     expect(qm.currentObjective()?.objective.id).toBe("thralls");
     for (let i = 0; i < 4; i++) events.emit("enemyKilled", { enemy: null as never, kind: "hollow-thrall" });
-    expect(qm.currentObjective()?.objective.id).toBe("king");
+    expect(qm.currentObjective()?.objective.id).toBe("boss");
     events.emit("bossDefeated", { boss: null as never, kind: "forgotten-king" });
     // With the main quest done, the side quest is what's left.
     expect(qm.currentObjective()?.quest.id).toBe("embers-in-the-dark");

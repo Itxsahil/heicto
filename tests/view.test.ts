@@ -24,7 +24,7 @@ describe("3D scene", () => {
 
     const cam = new Vector3(0, 5, 80);
     const t = game.thralls[0];
-    removeEnemies(game, [t, game.king]);
+    removeEnemies(game, [t, game.boss]);
     game.player.respawnAt(t.position.x, t.position.y, t.position.z - 3, 0);
     let tick = 0;
     run(game, 8, () => {
@@ -53,7 +53,7 @@ describe("3D scene", () => {
       return box.max.y - box.min.y;
     };
     const player = height("player");
-    const king = height("forgotten-king", game.king as never);
+    const king = height("forgotten-king", game.boss as never);
     expect(player).toBeGreaterThan(1.5);
     expect(player).toBeLessThan(2.6);
     expect(king).toBeGreaterThan(player * 1.4);
@@ -61,15 +61,15 @@ describe("3D scene", () => {
 
   it("animates the King through dormant, intro, attacks and death without errors", () => {
     const game = makeGame();
-    removeEnemies(game, [game.king]);
-    const view = new ActorView(game.king, "forgotten-king");
+    removeEnemies(game, [game.boss]);
+    const view = new ActorView(game.boss, "forgotten-king");
     enterArena(game);
     run(game, 20, () => {
       view.update(DT);
       game.player.vitals.hp = game.player.vitals.maxHp;
       return frame();
     });
-    game.king.vitals.hp = 0;
+    game.boss.vitals.hp = 0;
     run(game, 3, () => {
       view.update(DT);
       return frame();

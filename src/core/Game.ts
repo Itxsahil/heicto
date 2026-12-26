@@ -1,5 +1,6 @@
 import { Vector3 } from "three";
-import { KingBrain } from "../ai/KingBrain";
+import { BossBrain } from "../ai/BossBrain";
+import { BOSS_ORDER, bossForLevel, type BossSpec } from "../ai/bosses";
 import { ThrallBrain } from "../ai/ThrallBrain";
 import { resolveActiveAttack } from "../combat/CombatSystem";
 import type { Actor } from "../entities/Actor";
@@ -74,7 +75,8 @@ export function scaledDef(def: EnemyDef, level: number): EnemyDef {
   const k = level - 1;
   return {
     ...def,
-    name: def.boss ? `${def.name}, Echo of the ${ordinal(level)} Depth` : def.name,
+    // Bosses cycle as you go deeper; on a repeat visit the boss is an echo of the first.
+    name: def.boss && level > BOSS_ORDER.length ? `${def.name}, Echo of the ${ordinal(level)} Depth` : def.name,
     maxHp: Math.round(def.maxHp * (1 + 0.22 * k)),
     damage: Math.round(def.damage * (1 + 0.15 * k)),
     aether: Math.round(def.aether * (1 + 0.35 * k)),
@@ -95,8 +97,11 @@ export class Game {
   readonly player = new Player();
   readonly enemies: Enemy[] = [];
   readonly thralls: Enemy[] = [];
-  readonly king: Enemy;
-  readonly kingBrain = new KingBrain();
+  readonly boss: Enemy;
+  readonly bossBrain: BossBrain;
+  readonly bossSpec: BossSpec;
+  /** Minions a boss calls in its second phase. Gone again on reset. */
+  summons: Enemy[] = [];
   readonly tokens = new AttackTokens(2);
   quests: QuestManager;
   rng: () => number;
@@ -155,8 +160,10 @@ export class Game {
     const gz = (a.gate.z - a.z) / gd;
     const kx = a.x - gx * (a.radius - 6);
     const kz = a.z - gz * (a.radius - 6);
-    this.king = new Enemy(scaledDef(ENEMY_DEFS["forgotten-king"], L.level), this.kingBrain, kx, this.terrain.heightAt(kx, kz), kz, yawOf(gx, gz));
-    this.enemies.push(this.king);
+    this.bossSpec = bossForLevel(L.level);
+    this.bossBrain = new BossBrain(this.bossSpec);
+    this.boss = new Enemy(scaledDef(this.bossSpec.def, L.level), this.bossBrain, kx, this.terrain.heightAt(kx, kz), kz, yawOf(gx, gz));
+    this.enemies.push(this.boss);
 
     // Start a few steps from the sanctuary, facing up the path.
     const toPath = L.path[1];
@@ -167,6 +174,7 @@ export class Game {
     this.ctx = { player: this.player, events: this.events, tokens: this.tokens, rng: () => this.rng() };
     this.quests = new QuestManager(this.events, questsFor(L), (q) => this.grantQuestReward(q));
     this.events.on("questCompleted", () => this.autosave("quest"));
+    this.events.on("bossSummon", (e) => this.spawnSummons(e.count));
     this.wireHealing();
 
     this.placePlayerAtStart();
@@ -221,7 +229,7 @@ export class Game {
   }
 
   get bossFightActive(): boolean {
-    return this.kingBrain.awake && this.king.alive;
+    return this.bossBrain.awake && this.boss.alive;
   }
 
   // ---------------------------------------------------------------- tick
@@ -245,7 +253,7 @@ export class Game {
     for (const e of this.enemies) {
       if (!e.active) continue;
       // Far-off thralls that aren't fighting can sleep to save time on phones.
-      if (e !== this.king && e.distanceTo(p) > 80 && e.brain.state === "idle") {
+      if (e !== this.boss && e.distanceTo(p) > 80 && e.brain.state === "idle") {
         e.moveVelocity.set(0, 0, 0);
         continue;
       }
@@ -373,13 +381,15 @@ export class Game {
         this.gainAether(e.def.aether);
         for (const d of e.def.drops) if (this.rng() < d.chance) this.giveItem(d.id, d.count);
         this.maybeDropMote(e);
-        if (e === this.king) {
-          this.kingBrain.markDead();
+        if (e === this.boss) {
+          this.bossBrain.markDead();
           this.bossDefeated = true;
+          // Its shades fade with it.
+          for (const s of this.summons) if (s.alive) s.vitals.hp = 0;
           this.events.emit("bossDefeated", { boss: e, kind: e.kind });
         }
         this.events.emit("enemyKilled", { enemy: e, kind: e.kind });
-        if (e === this.king) this.autosave("boss");
+        if (e === this.boss) this.autosave("boss");
       }
       // Bodies fade after a few seconds.
       if (e.deadTime > 4) e.active = false;
@@ -419,19 +429,43 @@ export class Game {
     this.events.emit("playerRespawned", {});
   }
 
-  /** Thralls come back; the King returns to his place unless he's been beaten. */
+  /** A boss calls shades to its side, in a ring around it. */
+  private spawnSummons(count: number): void {
+    const b = this.boss;
+    const def = scaledDef(ENEMY_DEFS["wraith-shade"], this.level);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + b.yaw;
+      const x = b.position.x + Math.sin(a) * 3.5;
+      const z = b.position.z + Math.cos(a) * 3.5;
+      const e = new Enemy(def, new ThrallBrain(), x, this.terrain.heightAt(x, z), z, a);
+      e.brain.reset(e);
+      this.summons.push(e);
+      this.enemies.push(e);
+    }
+  }
+
+  private clearSummons(): void {
+    for (const s of this.summons) {
+      const i = this.enemies.indexOf(s);
+      if (i >= 0) this.enemies.splice(i, 1);
+    }
+    this.summons = [];
+  }
+
+  /** Thralls come back; the boss returns to its place unless it's been beaten. */
   resetEnemies(): void {
     this.tokens.clear();
+    this.clearSummons();
     for (const t of this.thralls) {
       t.position.y = this.terrain.heightAt(t.home.x, t.home.z);
       t.reset();
     }
     if (!this.bossDefeated) {
-      const wasAwake = this.kingBrain.awake;
-      this.king.reset();
-      if (wasAwake) this.events.emit("bossReset", { boss: this.king });
+      const wasAwake = this.bossBrain.awake;
+      this.boss.reset();
+      if (wasAwake) this.events.emit("bossReset", { boss: this.boss });
     } else {
-      this.king.active = false;
+      this.boss.active = false;
     }
   }
 
@@ -447,12 +481,12 @@ export class Game {
   }
 
   private checkBossGate(): void {
-    if (this.bossDefeated || this.kingBrain.awake || !this.player.alive) return;
+    if (this.bossDefeated || this.bossBrain.awake || !this.player.alive) return;
     const p = this.player.position;
     const A = this.layout.arena;
     if (Math.hypot(p.x - A.x, p.z - A.z) < A.radius - 3) {
       this.player.lockTarget = null;
-      this.kingBrain.wake(this.king, this.ctx);
+      this.bossBrain.wake(this.boss, this.ctx);
     }
   }
 
@@ -484,7 +518,7 @@ export class Game {
       if (e.target === this.player) this.calmTime = 0;
     });
     this.events.on("enemyKilled", (e) => {
-      if (e.enemy === this.king) return;
+      if (e.enemy === this.boss) return;
       this.killStreak++;
       if (this.killStreak >= HEALING.streakKills) {
         this.killStreak = 0;
@@ -499,7 +533,7 @@ export class Game {
 
   private maybeDropMote(e: Enemy): void {
     const critical = this.lastHitCritical.has(e);
-    const isKing = e === this.king;
+    const isKing = e === this.boss;
     if (!isKing && !critical && this.rng() > HEALING.moteChance) return;
     const amount = this.player.vitals.maxHp * HEALING.moteHeal * (isKing ? 2.5 : 1);
     const pos = e.position.clone();
@@ -780,12 +814,12 @@ export class Game {
     p.flasks = clamp(d.player.flasks, 0, p.maxFlasks);
     this.cameraYaw = placed ? d.player.yaw : this.start.yaw;
     this.deathTimer = 0;
-    this.kingBrain.reset();
+    this.bossBrain.reset();
     this.resetEnemies();
     if (this.bossDefeated) {
-      this.kingBrain.markDead();
-      this.king.vitals.hp = 0;
-      this.king.active = false;
+      this.bossBrain.markDead();
+      this.boss.vitals.hp = 0;
+      this.boss.active = false;
     }
   }
 

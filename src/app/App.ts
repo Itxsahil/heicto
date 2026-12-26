@@ -7,6 +7,7 @@ import { emptyFrame } from "../input/actions";
 import { itemDef } from "../items/items";
 import { LocalStorageStore, SaveSystem, type SaveData } from "../save/SaveSystem";
 import { Hud } from "../ui/Hud";
+import { Minimap } from "../ui/Minimap";
 import { Menus, type Screen } from "../ui/Menus";
 import { el } from "../ui/dom";
 import { SceneView } from "../view/SceneView";
@@ -20,6 +21,7 @@ export class App {
   private container: HTMLElement;
   private canvas: HTMLCanvasElement;
   private hud: Hud;
+  private minimap: Minimap;
   private menus: Menus;
   private input: InputManager;
   private touch: TouchControls;
@@ -45,6 +47,7 @@ export class App {
     this.canvas = el("canvas", { class: "game-canvas" });
     container.append(this.canvas);
     this.hud = new Hud(container);
+    this.minimap = new Minimap(this.hud.root);
     this.hud.setVisible(false);
     this.input = new InputManager(this.canvas);
     this.touch = new TouchControls(container, this.input);
@@ -240,14 +243,14 @@ export class App {
     const on = this.unsub.push.bind(this.unsub);
     on(ev.on("swing", (e) => a.swing(e.actor.position, e.heavy)));
     on(ev.on("swing", (e) => {
-      if (e.actor === game.king && game.king.attack.move?.shape === "circle") a.stomp(e.actor.position);
+      if (e.actor === game.boss && game.boss.attack.move?.shape === "circle") a.stomp(e.actor.position);
     }));
     on(ev.on("hit", (e) => a.hit(e.position, e.critical)));
     on(ev.on("hit", (e) => {
       if (e.target === game.player) a.playerHurt(e.target.position, e.damage > 60);
-      else if (e.target.alive) a.enemyHurt(e.target.position, e.target === game.king);
+      else if (e.target.alive) a.enemyHurt(e.target.position, e.target === game.boss);
     }));
-    on(ev.on("enemyKilled", (e) => (e.enemy === game.king ? a.bossDeath(e.enemy.position) : a.enemyDeath(e.enemy.position))));
+    on(ev.on("enemyKilled", (e) => (e.enemy === game.boss ? a.bossDeath(e.enemy.position) : a.enemyDeath(e.enemy.position))));
     on(ev.on("playerRespawned", () => {
       a.respawn();
       this.hud.showBanner("You Rise Again", "info", 2.5);
@@ -307,7 +310,7 @@ export class App {
     }));
     on(ev.on("bossPhaseChanged", (e) => {
       a.roar(e.boss.position);
-      this.hud.toast("The King's fury burns brighter.");
+      this.hud.toast(game.bossSpec.phase2Line);
     }));
     on(ev.on("bossDefeated", () => {
       a.victory();
@@ -364,6 +367,8 @@ export class App {
         this.open("pause");
       } else if (input.pressed.has("inventory")) {
         this.open("inventory");
+      } else if (input.pressed.has("map")) {
+        this.minimap.toggle();
       } else if (input.pressed.has("journal")) {
         this.open("journal");
       } else {
@@ -395,6 +400,7 @@ export class App {
       this.view.render(dt, look.lookX, look.lookY);
       this.audio.setListener(game.player.position, game.cameraYaw);
       this.hud.update(game, dt, isTouchDevice() ? "[Use]" : this.usingPad ? "[A]" : "[E]");
+      this.minimap.update(game);
     }
     this.updateMusic(dt);
   }
@@ -467,7 +473,7 @@ export class App {
     let mood: MusicMood;
     if (!g) mood = "title";
     else if (!g.player.alive) mood = "silent";
-    else if (g.bossFightActive) mood = g.king.phase === 2 ? "boss2" : "boss";
+    else if (g.bossFightActive) mood = g.boss.phase === 2 ? "boss2" : "boss";
     else if (g.kindled.has(g.layout.sanctuary.id) && Math.hypot(g.player.position.x - g.layout.sanctuary.x, g.player.position.z - g.layout.sanctuary.z) < 14) mood = "sanctuary";
     else mood = "explore";
     if (this.audio.ctx) this.music.setMood(mood);
