@@ -14,10 +14,10 @@
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
-    "three": "^0.188.0"
+    "three": "0.187.0"
   },
   "devDependencies": {
-    "@types/three": "^0.188.0",
+    "@types/three": "0.187.0",
     "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",
     "vite": "^8.4.6",

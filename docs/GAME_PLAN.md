@@ -137,8 +137,10 @@ npm run dev        # play at http://localhost:5173
 npm test           # headless gameplay tests
 npm run typecheck
 npm run build      # production build in dist/
-npm run build:single  # one self-contained dist/index.html
+npm run build:single  # one self-contained dist/index.html (Three.js 0.187.0 loads from jsDelivr)
 ```
+
+Three.js is pinned to an exact version (0.187.0) so the bundled build and the one-file build use the same code.
 
 ---
 
