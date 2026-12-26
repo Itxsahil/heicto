@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">HEICto</string>
-    <string name="notification_channel_name">Conversions</string>
-    <string name="notification_channel_description">Progress of photo conversions</string>
-</resources>
