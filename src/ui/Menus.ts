@@ -1,8 +1,7 @@
 import type { Game } from "../core/Game";
 import { ATTRIBUTES, damageScaleFor, levelUpCost, maxHpFor, maxStaminaFor, type Attribute } from "../entities/Progression";
 import { RARITY_COLOR, itemDef, type ItemCategory } from "../items/items";
-import { QUESTS } from "../quests/quests";
-import type { GraphicsPreset, Settings } from "../app/settings";
+import { CAMERA_DEFAULTS, type GraphicsPreset, type Settings } from "../app/settings";
 import { button, clear, el } from "./dom";
 
 export interface MenuActions {
@@ -219,6 +218,7 @@ export class Menus {
         stats.append(el("div", { text: `Stamina recovery +${Math.round(def.stats.staminaRegen * 100)}%` }), el("div", { class: "compare", text: equipped ? `Recovery ${now}/s now, ${other}/s without it` : `Recovery ${now}/s now, ${other}/s with it` }));
       }
       if (def.id === "ember-flask") stats.append(el("div", { text: `Charges ${g.player.flasks}/${g.player.maxFlasks}. Heals half your health.` }));
+      if (def.id === "ember-shard") stats.append(el("div", { text: `Heals 40% of your health. Health now ${Math.round(g.player.vitals.hp)}/${g.player.vitals.maxHp}.` }));
       detail.append(stats);
 
       const row = el("div", { class: "row" });
@@ -228,6 +228,10 @@ export class Menus {
         else row.append(button("Equip", () => { g.equip(def.id); this.actions.click(); this.show("inventory"); }, "btn primary"));
       }
       if (def.id === "ember-flask") row.append(el("div", { class: "hint", text: "Drink it during play with the Flask button." }));
+      if (def.id === "ember-shard") {
+        const full = g.player.vitals.hp >= g.player.vitals.maxHp;
+        row.append(button(full ? "Health is full" : "Use", () => { g.useItem(def.id); this.actions.click(); this.show("inventory"); }, "btn primary", full));
+      }
       detail.append(row);
     }
 
@@ -260,7 +264,7 @@ export class Menus {
     const g = this.game();
     if (!g) return;
     const body = el("div", { class: "journal" });
-    for (const q of QUESTS) {
+    for (const q of g.quests.defs) {
       const prog = g.quests.quests.get(q.id)!;
       const box = el("div", { class: "quest" }, el("h3", { text: `${q.title}${prog.completed ? " (completed)" : ""}` }), el("p", { class: "summary", text: q.summary }));
       const ul = el("ul", { class: "objectives" });
@@ -335,19 +339,22 @@ export class Menus {
   private settingsScreen(): void {
     const s = this.settings;
     const changed = () => this.actions.settingsChanged(s);
-    const slider = (label: string, value: number, min: number, max: number, step: number, set: (v: number) => void) => {
+    const slider = (label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, format: (v: number) => string = (v) => `${Math.round(v * 100)}%`) => {
       const input = document.createElement("input");
       input.type = "range";
       input.min = String(min);
       input.max = String(max);
       input.step = String(step);
       input.value = String(value);
+      const shown = el("span", { class: "setting-value", text: format(value) });
       input.addEventListener("input", () => {
         set(Number(input.value));
+        shown.textContent = format(Number(input.value));
         changed();
       });
-      return el("label", { class: "setting" }, el("span", { text: label }), input);
+      return el("label", { class: "setting" }, el("span", { text: label }), el("span", { class: "setting-control" }, input, shown));
     };
+    const times = (v: number) => `×${v.toFixed(2)}`;
     const toggle = (label: string, value: boolean, set: (v: boolean) => void) => {
       const input = document.createElement("input");
       input.type = "checkbox";
@@ -383,8 +390,25 @@ export class Menus {
         slider("Music volume", s.musicVolume, 0, 1, 0.05, (v) => (s.musicVolume = v)),
         slider("Effects volume", s.sfxVolume, 0, 1, 0.05, (v) => (s.sfxVolume = v)),
         el("h3", { class: "section", text: "Camera and controls" }),
-        slider("Camera sensitivity", s.cameraSensitivity, 0.3, 2.5, 0.1, (v) => (s.cameraSensitivity = v)),
+        slider("Mouse look speed", s.mouseSensitivity, 0.1, 3, 0.05, (v) => (s.mouseSensitivity = v), times),
+        slider("Touch look speed", s.touchSensitivity, 0.1, 3, 0.05, (v) => (s.touchSensitivity = v), times),
+        slider("Gamepad look speed", s.gamepadSensitivity, 0.1, 3, 0.05, (v) => (s.gamepadSensitivity = v), times),
+        slider("Vertical look speed (compared to sideways)", s.verticalSensitivity, 0.3, 1.5, 0.05, (v) => (s.verticalSensitivity = v)),
+        slider("Look smoothing", s.lookSmoothing, 0, 0.8, 0.05, (v) => (s.lookSmoothing = v), (v) => (v <= 0.01 ? "Off" : `${Math.round(v * 100)}%`)),
         toggle("Invert vertical look", s.invertY, (v) => (s.invertY = v)),
+        el(
+          "div",
+          { class: "row end" },
+          button(
+            "Reset camera settings",
+            () => {
+              Object.assign(s, CAMERA_DEFAULTS);
+              changed();
+              this.show("settings");
+            },
+            "btn small ghost",
+          ),
+        ),
         toggle("Camera shake", s.cameraShake, (v) => (s.cameraShake = v)),
         select("Touch controls", s.showTouchControls, [["auto", "Automatic"], ["on", "Always on"], ["off", "Off"]], (v) => (s.showTouchControls = v)),
         el("h3", { class: "section", text: "Display" }),
@@ -452,13 +476,13 @@ export class Menus {
   private victory(): void {
     const g = this.game();
     this.panel.append(
-      this.heading("Great Foe Vanquished", "The Forgotten King"),
+      this.heading("Great Foe Vanquished", g?.king.name ?? "The Forgotten King"),
       el(
         "div",
         { class: "intro" },
         el("p", { text: "The King kneels one last time. Whatever held his vow lets go, and the courtyard falls silent." }),
-        el("p", { text: "Something in the Shard of the Fallen Crown is listening. It is waiting for you to go further." }),
-        el("p", { class: "hint", text: `This is the end of the Phase 1 slice. Time played: ${formatTime(g?.playTime ?? 0)}. Deaths: ${g?.deaths ?? 0}.` }),
+        el("p", { text: "Where he fell, the stone has split open. A rift leads down to another glade, older and darker, and an echo of the King is already waiting there." }),
+        el("p", { class: "hint", text: `Step into the rift in the courtyard to descend to a new, randomly made world with stronger enemies. Depth ${g?.level ?? 1}. Time played: ${formatTime(g?.playTime ?? 0)}. Deaths: ${g?.deaths ?? 0}.` }),
       ),
       el("div", { class: "row center" }, button("Keep exploring", () => this.actions.resume(), "btn primary")),
     );

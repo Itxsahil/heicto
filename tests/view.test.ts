@@ -7,8 +7,7 @@ import { Menus, type Screen } from "../src/ui/Menus";
 import { ActorView } from "../src/view/ActorView";
 import { Effects } from "../src/view/Effects";
 import { WorldView } from "../src/view/WorldView";
-import { ARENA } from "../src/world/layout";
-import { DT, frame, makeGame, removeEnemies, run, walkTo } from "./helpers";
+import { DT, enterArena, frame, makeGame, removeEnemies, run } from "./helpers";
 
 // These tests can't look at pixels (there's no GPU here). They build the real scene graph,
 // HUD and menus and drive them through gameplay, which catches crashes and broken wiring.
@@ -64,8 +63,7 @@ describe("3D scene", () => {
     const game = makeGame();
     removeEnemies(game, [game.king]);
     const view = new ActorView(game.king, "forgotten-king");
-    game.player.respawnAt(ARENA.gate.x, 0, ARENA.gate.z, Math.PI);
-    walkTo(game, ARENA.x, ARENA.z + 12, 20, 1);
+    enterArena(game);
     run(game, 20, () => {
       view.update(DT);
       game.player.vitals.hp = game.player.vitals.maxHp;
@@ -143,5 +141,46 @@ describe("HUD and menus", () => {
     const equip = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Equip")!;
     equip.click();
     expect(game.player.inventory.isEquipped("pilgrims-ring")).toBe(true);
+  });
+});
+
+describe("look sensitivity", () => {
+  it("moves an old single sensitivity setting over to the mouse", async () => {
+    const { loadSettings } = await import("../src/app/settings");
+    localStorage.setItem("mythos.settings", JSON.stringify({ cameraSensitivity: 1.7 }));
+    const s = loadSettings();
+    expect(s.mouseSensitivity).toBe(1.7);
+    expect(s.touchSensitivity).toBe(1);
+    expect("cameraSensitivity" in s).toBe(false);
+    localStorage.removeItem("mythos.settings");
+  });
+
+  it("gives the gamepad stick finer control near the centre", async () => {
+    const { InputManager } = await import("../src/input/InputManager");
+    const input = new InputManager(document.createElement("canvas"));
+    expect(input.curve(0)).toBe(0);
+    expect(input.curve(1)).toBeCloseTo(1);
+    expect(input.curve(-1)).toBeCloseTo(-1);
+    expect(input.curve(0.5)).toBeLessThan(0.4);
+    input.dispose();
+  });
+
+  it("applies look input fully without smoothing, and gradually with it", async () => {
+    const { PerspectiveCamera } = await import("three");
+    const { ThirdPersonCamera } = await import("../src/view/ThirdPersonCamera");
+    const game = makeGame();
+    const raw = new ThirdPersonCamera(new PerspectiveCamera());
+    raw.snapBehind(0);
+    raw.smoothing = 0;
+    raw.update(1 / 60, game, 0.3, 0);
+    expect(raw.yaw).toBeCloseTo(-0.3, 2);
+    const smooth = new ThirdPersonCamera(new PerspectiveCamera());
+    smooth.snapBehind(0);
+    smooth.smoothing = 0.6;
+    smooth.update(1 / 60, game, 0.3, 0);
+    expect(smooth.yaw).toBeGreaterThan(-0.3);
+    expect(smooth.yaw).toBeLessThan(0);
+    for (let i = 0; i < 120; i++) smooth.update(1 / 60, game, 0, 0);
+    expect(smooth.yaw).toBeCloseTo(-0.3, 2);
   });
 });

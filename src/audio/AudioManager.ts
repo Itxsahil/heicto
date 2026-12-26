@@ -305,11 +305,151 @@ export class AudioManager {
     else if (kind === "heavy") this.noiseBurst(o, { duration: 0.5, type: "bandpass", freq: 200, freqEnd: 700, q: 2, gain: 0.12, attack: 0.3 });
   }
 
+  /** The hero falls: a last breath, the body hitting the ground, a slowing heartbeat and a falling lament. */
   death(): void {
     if (!this.ctx) return;
     const o = this.out(undefined, 0.9);
-    [220, 207.65, 174.61, 146.83].forEach((f, i) => this.tone(o, { type: "triangle", freq: f, duration: 2.6, gain: 0.1, delay: i * 0.35, attack: 0.05 }));
-    this.tone(o, { type: "sine", freq: 55, duration: 3.5, gain: 0.3, attack: 0.1 });
+    this.noiseBurst(o, { duration: 0.6, type: "bandpass", freq: 900, freqEnd: 300, q: 1.5, gain: 0.25, attack: 0.05 });
+    this.tone(o, { type: "sine", freq: 90, freqEnd: 35, duration: 0.6, gain: 0.8, delay: 0.55 });
+    this.noiseBurst(o, { duration: 0.35, type: "lowpass", freq: 700, freqEnd: 150, gain: 0.5, delay: 0.55 });
+    // Heartbeats, each further apart and quieter.
+    [1.3, 2.2, 3.4].forEach((t, i) => {
+      this.tone(o, { type: "sine", freq: 58, freqEnd: 40, duration: 0.18, gain: 0.5 - i * 0.14, delay: t });
+      this.tone(o, { type: "sine", freq: 52, freqEnd: 38, duration: 0.18, gain: 0.35 - i * 0.1, delay: t + 0.22 });
+    });
+    [220, 207.65, 174.61, 146.83].forEach((f, i) => this.tone(o, { type: "triangle", freq: f, duration: 2.6, gain: 0.08, delay: 0.8 + i * 0.4, attack: 0.05 }));
+    this.tone(o, { type: "sine", freq: 55, duration: 4, gain: 0.25, attack: 0.3, delay: 0.6 });
+  }
+
+  /** A new life: a rising breath of air and a bright chord as the hero rises at the sanctuary. */
+  respawn(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 1);
+    this.noiseBurst(o, { duration: 1.4, type: "bandpass", freq: 200, freqEnd: 3000, q: 0.8, gain: 0.3, attack: 1.0 });
+    [261.63, 392, 523.25, 659.25, 783.99].forEach((f, i) => this.tone(o, { type: "sine", freq: f, duration: 2.8, gain: 0.08, delay: 0.9 + i * 0.09, attack: 0.25 }));
+    this.tone(o, { type: "triangle", freq: 1046.5, duration: 2, gain: 0.05, delay: 1.3, attack: 0.4 });
+    this.tone(o, { type: "sine", freq: 65.4, duration: 2.5, gain: 0.25, delay: 0.9, attack: 0.3 });
+  }
+
+  playerHurt(pos: Vec3, heavy: boolean): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.2);
+    // A short, pained exhale.
+    this.noiseBurst(o, { duration: heavy ? 0.32 : 0.2, type: "bandpass", freq: heavy ? 650 : 800, freqEnd: 350, q: 3, gain: heavy ? 0.4 : 0.28, attack: 0.01 });
+    this.tone(o, { type: "sawtooth", freq: heavy ? 150 : 180, freqEnd: 110, duration: 0.18, gain: 0.06 });
+  }
+
+  enemyHurt(pos: Vec3, big: boolean): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.3);
+    if (big) this.tone(o, { type: "sawtooth", freq: 85, freqEnd: 60, duration: 0.4, gain: 0.18, attack: 0.02 });
+    else this.noiseBurst(o, { duration: 0.25, type: "bandpass", freq: 1200, freqEnd: 500, q: 6, gain: 0.18 });
+  }
+
+  /** A thrall collapses: a rasp, then bones and a rusted blade clattering down. */
+  enemyDeath(pos: Vec3): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.4);
+    this.noiseBurst(o, { duration: 0.6, type: "bandpass", freq: 700, freqEnd: 200, q: 4, gain: 0.25, attack: 0.03 });
+    for (let i = 0; i < 6; i++) this.noiseBurst(o, { duration: 0.05, type: "bandpass", freq: 1800 + Math.random() * 1500, q: 8, gain: 0.2, delay: 0.45 + i * 0.06 + Math.random() * 0.04 });
+    this.tone(o, { type: "square", freq: 940, freqEnd: 900, duration: 0.25, gain: 0.04, delay: 0.5 });
+    this.tone(o, { type: "sine", freq: 80, freqEnd: 40, duration: 0.3, gain: 0.4, delay: 0.42 });
+  }
+
+  bossDeath(pos: Vec3): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1);
+    this.tone(o, { type: "sawtooth", freq: 80, freqEnd: 30, duration: 3, gain: 0.3, attack: 0.1 });
+    this.noiseBurst(o, { duration: 2.5, type: "lowpass", freq: 1500, freqEnd: 80, gain: 0.5, attack: 0.2 });
+    this.tone(o, { type: "sine", freq: 45, freqEnd: 25, duration: 1.2, gain: 0.9, delay: 2.2 });
+    this.noiseBurst(o, { duration: 1, type: "lowpass", freq: 900, freqEnd: 100, gain: 0.6, delay: 2.2 });
+  }
+
+  /** Picking up a life mote: a quick sparkle that rises. */
+  lifeMote(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 0.6);
+    [659.25, 830.61, 987.77, 1318.5].forEach((f, i) => this.tone(o, { type: "sine", freq: f, duration: 0.6, gain: 0.08, delay: i * 0.05 }));
+    this.noiseBurst(o, { duration: 0.4, type: "highpass", freq: 5000, gain: 0.08, attack: 0.05 });
+  }
+
+  /** A soft shimmer while health comes back (spring, brazier, rally). */
+  healShimmer(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 0.7);
+    const base = [523.25, 659.25, 783.99][Math.floor(Math.random() * 3)];
+    this.tone(o, { type: "sine", freq: base, duration: 1.2, gain: 0.04, attack: 0.3 });
+    this.tone(o, { type: "sine", freq: base * 1.5, duration: 1.0, gain: 0.025, attack: 0.3, delay: 0.1 });
+  }
+
+  brazierLight(pos: Vec3): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.5);
+    this.noiseBurst(o, { duration: 1.0, type: "lowpass", freq: 200, freqEnd: 2500, gain: 0.5, attack: 0.15 });
+    for (let i = 0; i < 8; i++) this.noiseBurst(o, { duration: 0.03, type: "highpass", freq: 2500, gain: 0.15, delay: 0.3 + Math.random() * 1.2 });
+    [293.66, 440, 587.33].forEach((f, i) => this.tone(o, { type: "triangle", freq: f, duration: 2.2, gain: 0.06, delay: 0.3 + i * 0.12, attack: 0.2 }));
+  }
+
+  /** One crackle of a fire, for flames near the listener. */
+  crackle(pos: Vec3): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.1);
+    this.noiseBurst(o, { duration: 0.03 + Math.random() * 0.04, type: "highpass", freq: 1500 + Math.random() * 2000, gain: 0.12 + Math.random() * 0.1 });
+  }
+
+  /** A bubble from the healing spring. */
+  bubble(pos: Vec3): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.2);
+    const f = 400 + Math.random() * 500;
+    this.tone(o, { type: "sine", freq: f, freqEnd: f * 1.8, duration: 0.08, gain: 0.08 });
+  }
+
+  heartbeat(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 0);
+    this.tone(o, { type: "sine", freq: 60, freqEnd: 42, duration: 0.16, gain: 0.35 });
+    this.tone(o, { type: "sine", freq: 55, freqEnd: 40, duration: 0.16, gain: 0.25, delay: 0.2 });
+  }
+
+  outOfBreath(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 0.1);
+    for (let i = 0; i < 2; i++) this.noiseBurst(o, { duration: 0.35, type: "bandpass", freq: 1100, q: 1.2, gain: 0.12, attack: 0.08, delay: i * 0.45 });
+  }
+
+  lockOn(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 0);
+    this.tone(o, { type: "triangle", freq: 1400, freqEnd: 1800, duration: 0.07, gain: 0.06 });
+  }
+
+  streak(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 0.6);
+    [440, 554.37, 659.25, 880].forEach((f, i) => this.tone(o, { type: "triangle", freq: f, duration: 0.5, gain: 0.07, delay: i * 0.07 }));
+  }
+
+  levelTransition(): void {
+    if (!this.ctx) return;
+    const o = this.out(undefined, 1);
+    this.noiseBurst(o, { duration: 1.8, type: "bandpass", freq: 120, freqEnd: 2000, q: 0.7, gain: 0.4, attack: 1.4 });
+    this.tone(o, { type: "sine", freq: 40, freqEnd: 25, duration: 2.5, gain: 0.8, delay: 1.5 });
+    this.noiseBurst(o, { duration: 1.5, type: "lowpass", freq: 800, freqEnd: 60, gain: 0.6, delay: 1.5 });
+  }
+
+  /** A distant bird or owl call, for life in the forest. */
+  birdCall(pos: Vec3): void {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.5);
+    if (Math.random() < 0.5) {
+      // Owl: two soft low hoots.
+      this.tone(o, { type: "sine", freq: 380, freqEnd: 340, duration: 0.35, gain: 0.05, attack: 0.08 });
+      this.tone(o, { type: "sine", freq: 360, freqEnd: 320, duration: 0.5, gain: 0.05, attack: 0.1, delay: 0.5 });
+    } else {
+      // Small bird: quick chirps.
+      for (let i = 0; i < 3; i++) this.tone(o, { type: "sine", freq: 3000 + Math.random() * 800, freqEnd: 2200, duration: 0.07, gain: 0.03, delay: i * 0.12 });
+    }
   }
 
   victory(): void {

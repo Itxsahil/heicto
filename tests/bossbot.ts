@@ -1,7 +1,6 @@
-import { ARENA } from "../src/world/layout";
 import type { Action } from "../src/input/actions";
-import { DT, frame, makeGame, removeEnemies, walkTo } from "./helpers";
-import { yawOf } from "../src/core/math";
+import { DT, enterArena, frame, makeGame, removeEnemies } from "./helpers";
+import { makeRng, yawOf } from "../src/core/math";
 
 /** A simple bot that fights the King the way a careful player would. Returns the result. */
 export function botFight(seed: number, maxSeconds = 300, style: "careful" | "human" | "greedy" = "careful") {
@@ -9,10 +8,11 @@ export function botFight(seed: number, maxSeconds = 300, style: "careful" | "hum
   const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
   let plannedAt = -1;
   let plannedMove: unknown = null;
-  const g = makeGame(seed);
+  const g = makeGame();
+  // The seed varies the fight (the King's choices), not the world.
+  g.rng = makeRng(seed);
   removeEnemies(g, [g.king]);
-  g.player.respawnAt(ARENA.gate.x, 0, ARENA.gate.z, Math.PI);
-  walkTo(g, ARENA.x, ARENA.z + 12, 20, 1);
+  enterArena(g);
   let deaths = 0;
   g.events.on("playerDied", () => deaths++);
   const steps = Math.round(maxSeconds / DT);

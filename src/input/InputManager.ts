@@ -50,8 +50,11 @@ export class InputManager {
   pointerLocked = false;
   private drag: { button: number; time: number; moved: number } | null = null;
   /** Radians per pixel of mouse movement. */
-  mouseScale = 0.0026;
-  padLookSpeed = 2.6;
+  mouseScale = 0.0022;
+  /** Radians per second at full stick deflection. */
+  padLookSpeed = 3.0;
+  /** Stick response curve: higher means finer aim near the centre. */
+  padCurve = 1.8;
   private listeners: [EventTarget, string, EventListener][] = [];
 
   constructor(private canvas: HTMLElement) {
@@ -173,8 +176,8 @@ export class InputManager {
       const dead = (v: number) => (Math.abs(v) < 0.18 ? 0 : v);
       mx += dead(pad.axes[0] ?? 0);
       my -= dead(pad.axes[1] ?? 0);
-      f.lookX += dead(pad.axes[2] ?? 0) * this.padLookSpeed * dt;
-      f.lookY += dead(pad.axes[3] ?? 0) * this.padLookSpeed * dt;
+      f.lookX += this.curve(dead(pad.axes[2] ?? 0)) * this.padLookSpeed * dt;
+      f.lookY += this.curve(dead(pad.axes[3] ?? 0)) * this.padLookSpeed * dt;
       for (const [index, action] of PAD_BUTTONS) {
         const down = !!pad.buttons[index]?.pressed;
         const key = pad.index * 100 + index;
@@ -197,6 +200,13 @@ export class InputManager {
     for (const a of this.touchHeld) f.held.add(a);
     this.pressed.clear();
     return f;
+  }
+
+  /** Rescale a stick value past the dead zone into 0..1 and bend it, for finer small movements. */
+  curve(v: number): number {
+    if (v === 0) return 0;
+    const t = (Math.abs(v) - 0.18) / 0.82;
+    return Math.sign(v) * Math.pow(Math.max(0, Math.min(1, t)), this.padCurve);
   }
 
   /** Put presses from a frame back, when the game ran no step this frame and didn't see them. */

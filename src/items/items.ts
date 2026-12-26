@@ -67,14 +67,23 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     stats: { staminaRegen: 0.25 },
   },
+  "ember-shard": {
+    id: "ember-shard",
+    name: "Ember Shard",
+    category: "consumable",
+    rarity: "uncommon",
+    description: "A splinter of sanctuary fire that never cooled. Crush it to mend a large part of your wounds at once. Use it from the inventory.",
+    stackable: true,
+    maxStack: 9,
+  },
   "crown-shard": {
     id: "crown-shard",
     name: "Shard of the Fallen Crown",
     category: "quest",
     rarity: "legendary",
-    description: "A sliver of the Forgotten King's crown, still warm. Something inside it is listening.",
-    stackable: false,
-    maxStack: 1,
+    description: "A sliver of the Forgotten King's crown, still warm. Something inside it is listening. Each echo of the King you defeat adds another.",
+    stackable: true,
+    maxStack: 99,
   },
 };
 

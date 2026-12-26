@@ -2,7 +2,7 @@ import type { InventoryData } from "../items/Inventory";
 import type { Attributes } from "../entities/Progression";
 import type { QuestData } from "../quests/QuestManager";
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export interface SaveData {
   version: number;
@@ -17,9 +17,14 @@ export interface SaveData {
     attributes: Attributes;
     aether: number;
     flasks: number;
+    maxFlasks: number;
     inventory: InventoryData;
   };
   world: {
+    /** The seed and depth the level was generated from. */
+    seed: number;
+    level: number;
+    braziersLit: string[];
     lastSanctuary: string | null;
     kindled: string[];
     bossDefeated: boolean;
@@ -158,7 +163,7 @@ function isSaveData(d: unknown): d is SaveData {
     !!s &&
     typeof s.version === "number" &&
     !!s.player &&
-    typeof s.player.x === "number" &&
+    (typeof s.player.x === "number" || s.player.x === null) &&
     !!s.player.attributes &&
     !!s.player.inventory &&
     Array.isArray(s.player.inventory.stacks) &&
@@ -169,8 +174,16 @@ function isSaveData(d: unknown): d is SaveData {
   );
 }
 
-/** Upgrade older saves. Only version 1 exists so far. */
+/** Upgrade older saves to the current version. */
 function migrate(d: SaveData): SaveData | null {
   if (d.version > SAVE_VERSION) return null;
+  if (d.version < 2) {
+    // Version 1 had one fixed map. Its world can't be rebuilt from a seed, so the player
+    // keeps their character and progress and starts at the sanctuary of a new world.
+    const w = d.world as Partial<SaveData["world"]>;
+    d.world = { ...d.world, seed: 20261226, level: 1, braziersLit: w.braziersLit ?? [], loreRead: [] };
+    d.player = { ...d.player, x: Number.NaN, z: Number.NaN, maxFlasks: 3 };
+    d.version = 2;
+  }
   return d;
 }

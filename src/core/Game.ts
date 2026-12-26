@@ -3,21 +3,21 @@ import { KingBrain } from "../ai/KingBrain";
 import { ThrallBrain } from "../ai/ThrallBrain";
 import { resolveActiveAttack } from "../combat/CombatSystem";
 import type { Actor } from "../entities/Actor";
-import { AttackTokens, ENEMY_DEFS, Enemy, type EnemyContext } from "../entities/Enemy";
+import { AttackTokens, ENEMY_DEFS, Enemy, type EnemyContext, type EnemyDef } from "../entities/Enemy";
 import { Player } from "../entities/Player";
 import { levelUpCost, type Attribute } from "../entities/Progression";
 import type { InputFrame } from "../input/actions";
 import { itemDef } from "../items/items";
 import { QuestManager } from "../quests/QuestManager";
-import type { QuestDef } from "../quests/quests";
+import { questsFor, type QuestDef } from "../quests/quests";
 import { SAVE_VERSION, type SaveData } from "../save/SaveSystem";
-import { ARENA, LAKE, LORE_STONES, PILGRIM_SATCHEL, SANCTUARY, THRALL_SPAWNS, WORLD } from "../world/layout";
+import { WORLD, generateLayout, ordinal, type Layout } from "../world/layout";
 import { buildColliders, buildProps, type Colliders, type Prop } from "../world/Props";
 import { Terrain } from "../world/Terrain";
 import { EventBus } from "./events";
 import { clamp, makeRng, yawOf } from "./math";
 
-export type InteractableKind = "sanctuary" | "loot" | "lore";
+export type InteractableKind = "sanctuary" | "loot" | "lore" | "brazier" | "rift";
 
 export interface Interactable {
   id: string;
@@ -33,15 +33,62 @@ export interface Remnant {
   amount: number;
 }
 
-export const START = { x: SANCTUARY.x, z: SANCTUARY.z - 7, yaw: Math.PI };
+export interface LifeMote {
+  position: Vector3;
+  amount: number;
+  life: number;
+}
+
+export type HealingSource = "spring" | "brazier" | null;
+
 export const RESPAWN_DELAY = 3.6;
+export const DEFAULT_SEED = 20261226;
+
+/** Healing in the world, beyond the Ember Flask. */
+export const HEALING = {
+  /** Chance a thrall drops a life mote (always on a critical kill). */
+  moteChance: 0.6,
+  /** Fraction of max health a life mote restores. */
+  moteHeal: 0.2,
+  moteLife: 45,
+  /** Seconds after being hit during which hitting back wins some of that health back. */
+  rallyWindow: 3,
+  /** Fraction of the damage you deal that comes back as health, up to what you just lost. */
+  rallyRate: 0.15,
+  /** Fraction of max health per second standing in the healing spring. */
+  springRate: 0.07,
+  /** Fraction of max health per second beside a lit brazier, once out of the fight. */
+  brazierRate: 0.04,
+  brazierRadius: 4,
+  /** Seconds without being hit before a brazier's warmth starts healing. */
+  calmTime: 4,
+  /** Kills in a row without being hit that earn a heal. */
+  streakKills: 3,
+  streakHeal: 0.3,
+  shardHeal: 0.4,
+};
+
+/** Enemies get tougher, hit harder and pay more on deeper levels. */
+export function scaledDef(def: EnemyDef, level: number): EnemyDef {
+  if (level <= 1) return def;
+  const k = level - 1;
+  return {
+    ...def,
+    name: def.boss ? `${def.name}, Echo of the ${ordinal(level)} Depth` : def.name,
+    maxHp: Math.round(def.maxHp * (1 + 0.22 * k)),
+    damage: Math.round(def.damage * (1 + 0.15 * k)),
+    aether: Math.round(def.aether * (1 + 0.35 * k)),
+    maxPoise: Math.round(def.maxPoise * (1 + 0.1 * k)),
+  };
+}
 
 /**
- * The whole simulation for the Phase 1 slice. It has no DOM, WebGL or audio in it,
+ * The whole simulation for one level. It has no DOM, WebGL or audio in it,
  * so it runs the same in the browser and in headless tests.
  */
 export class Game {
   readonly events = new EventBus();
+  readonly layout: Layout;
   readonly terrain: Terrain;
   readonly props: Prop[];
   readonly colliders: Colliders;
@@ -51,8 +98,9 @@ export class Game {
   readonly king: Enemy;
   readonly kingBrain = new KingBrain();
   readonly tokens = new AttackTokens(2);
-  readonly quests: QuestManager;
-  readonly rng: () => number;
+  quests: QuestManager;
+  rng: () => number;
+  readonly start: { x: number; z: number; yaw: number };
 
   cameraYaw = Math.PI;
   playTime = 0;
@@ -61,61 +109,98 @@ export class Game {
   bossDefeated = false;
   lootTaken = new Set<string>();
   loreRead = new Set<string>();
+  braziersLit = new Set<string>();
   remnant: Remnant | null = null;
+  lifeMotes: LifeMote[] = [];
   deaths = 0;
   deathTimer = 0;
+  /** Health that can still be won back by hitting an enemy soon (the orange part of the bar). */
+  rallyPool = 0;
+  rallyTimer = 0;
+  /** Seconds since the player last took damage. */
+  calmTime = 99;
+  killStreak = 0;
+  healingSource: HealingSource = null;
+  /** Set when the player steps into the rift after the boss: the shell then builds the next level. */
+  advanceRequested = false;
   /** Set by the shell; called when the game reaches a natural save point. */
   onAutosave: ((reason: string) => void) | null = null;
   /** Lore text the player is reading, shown by the UI. */
   readingLore: { title: string; text: string } | null = null;
 
   private ctx: EnemyContext;
+  private lastHitCritical = new WeakSet<Enemy>();
 
-  constructor(seed = 20261226, terrain?: Terrain) {
-    this.rng = makeRng(seed);
-    this.terrain = terrain ?? new Terrain();
+  constructor(opts: { seed?: number; level?: number; terrain?: Terrain } = {}) {
+    const seed = opts.seed ?? DEFAULT_SEED;
+    const level = opts.level ?? 1;
+    this.layout = opts.terrain?.layout ?? generateLayout(seed, level);
+    this.rng = makeRng((this.layout.seed * 7 + 99) >>> 0);
+    this.terrain = opts.terrain ?? new Terrain(this.layout);
     this.props = buildProps(this.terrain);
     this.colliders = buildColliders(this.props);
 
-    for (const s of THRALL_SPAWNS) {
-      const e = new Enemy(ENEMY_DEFS["hollow-thrall"], new ThrallBrain(), s.x, this.terrain.heightAt(s.x, s.z), s.z, this.rng() * Math.PI * 2);
+    const L = this.layout;
+    const thrallDef = scaledDef(ENEMY_DEFS["hollow-thrall"], L.level);
+    for (const s of L.thrallSpawns) {
+      const e = new Enemy(thrallDef, new ThrallBrain(), s.x, this.terrain.heightAt(s.x, s.z), s.z, this.rng() * Math.PI * 2);
       e.brain.reset(e);
       this.thralls.push(e);
       this.enemies.push(e);
     }
-    const throneZ = ARENA.z - ARENA.radius + 6;
-    this.king = new Enemy(ENEMY_DEFS["forgotten-king"], this.kingBrain, ARENA.x, this.terrain.heightAt(ARENA.x, throneZ), throneZ, 0);
+    // The King kneels on the far side of the courtyard, facing the gate.
+    const a = L.arena;
+    const gd = Math.hypot(a.gate.x - a.x, a.gate.z - a.z);
+    const gx = (a.gate.x - a.x) / gd;
+    const gz = (a.gate.z - a.z) / gd;
+    const kx = a.x - gx * (a.radius - 6);
+    const kz = a.z - gz * (a.radius - 6);
+    this.king = new Enemy(scaledDef(ENEMY_DEFS["forgotten-king"], L.level), this.kingBrain, kx, this.terrain.heightAt(kx, kz), kz, yawOf(gx, gz));
     this.enemies.push(this.king);
 
-    this.ctx = { player: this.player, events: this.events, tokens: this.tokens, rng: this.rng };
-    this.quests = new QuestManager(this.events, (q) => this.grantQuestReward(q));
+    // Start a few steps from the sanctuary, facing up the path.
+    const toPath = L.path[1];
+    const sx = L.sanctuary.x + (toPath.x - L.sanctuary.x) * 0.1;
+    const sz = L.sanctuary.z + (toPath.z - L.sanctuary.z) * 0.1;
+    this.start = { x: sx, z: sz, yaw: yawOf(toPath.x - sx, toPath.z - sz) };
+
+    this.ctx = { player: this.player, events: this.events, tokens: this.tokens, rng: () => this.rng() };
+    this.quests = new QuestManager(this.events, questsFor(L), (q) => this.grantQuestReward(q));
     this.events.on("questCompleted", () => this.autosave("quest"));
+    this.wireHealing();
 
     this.placePlayerAtStart();
+  }
+
+  get level(): number {
+    return this.layout.level;
   }
 
   // ---------------------------------------------------------------- setup
 
   placePlayerAtStart(): void {
-    this.player.respawnAt(START.x, this.terrain.heightAt(START.x, START.z), START.z, START.yaw);
-    this.cameraYaw = START.yaw;
+    this.player.respawnAt(this.start.x, this.terrain.heightAt(this.start.x, this.start.z), this.start.z, this.start.yaw);
+    this.cameraYaw = this.start.yaw;
   }
 
   get interactables(): Interactable[] {
+    const L = this.layout;
     const list: Interactable[] = [
       {
-        id: SANCTUARY.id,
+        id: L.sanctuary.id,
         kind: "sanctuary",
-        x: SANCTUARY.x,
-        z: SANCTUARY.z,
+        x: L.sanctuary.x,
+        z: L.sanctuary.z,
         radius: 3.2,
-        prompt: this.kindled.has(SANCTUARY.id) ? "Rest at the sanctuary" : "Kindle the sanctuary flame",
+        prompt: this.kindled.has(L.sanctuary.id) ? "Rest at the sanctuary" : "Kindle the sanctuary flame",
       },
     ];
-    if (!this.lootTaken.has(PILGRIM_SATCHEL.id)) {
-      list.push({ id: PILGRIM_SATCHEL.id, kind: "loot", x: PILGRIM_SATCHEL.x, z: PILGRIM_SATCHEL.z, radius: 1.8, prompt: "Search the satchel" });
+    if (!this.lootTaken.has(L.satchel.id)) list.push({ id: L.satchel.id, kind: "loot", x: L.satchel.x, z: L.satchel.z, radius: 1.8, prompt: "Search the satchel" });
+    for (const s of L.loreStones) list.push({ id: s.id, kind: "lore", x: s.x, z: s.z, radius: 2.2, prompt: "Read the inscription" });
+    for (const b of L.braziers) {
+      if (!this.braziersLit.has(b.id)) list.push({ id: b.id, kind: "brazier", x: b.x, z: b.z, radius: 2.2, prompt: "Light the ember brazier" });
     }
-    for (const s of LORE_STONES) list.push({ id: s.id, kind: "lore", x: s.x, z: s.z, radius: 2.2, prompt: "Read the inscription" });
+    if (this.bossDefeated) list.push({ id: "rift", kind: "rift", x: L.arena.x, z: L.arena.z, radius: 3, prompt: `Descend to the ${ordinal(L.level + 1)} Depth` });
     return list;
   }
 
@@ -160,7 +245,10 @@ export class Game {
     for (const e of this.enemies) {
       if (!e.active) continue;
       // Far-off thralls that aren't fighting can sleep to save time on phones.
-      if (e !== this.king && e.distanceTo(p) > 80 && e.brain.state === "idle") continue;
+      if (e !== this.king && e.distanceTo(p) > 80 && e.brain.state === "idle") {
+        e.moveVelocity.set(0, 0, 0);
+        continue;
+      }
       e.update(dt, this.ctx);
     }
 
@@ -168,6 +256,7 @@ export class Game {
     this.resolveCombat();
     this.handleDeaths(dt);
     this.checkRemnant();
+    this.updateHealing(dt);
     this.checkBossGate();
   }
 
@@ -179,6 +268,7 @@ export class Game {
         a.position.y = this.terrain.heightAt(a.position.x, a.position.z);
         continue;
       }
+      if (a !== this.player) this.steerAroundObstacles(a, v);
       a.position.x += (v.x + a.push.x) * dt;
       a.position.z += (v.z + a.push.z) * dt;
     }
@@ -204,6 +294,7 @@ export class Game {
       }
     }
 
+    const A = this.layout.arena;
     for (const a of living) {
       const fixed = this.colliders.resolve(a.position.x, a.position.z, a.radius);
       let x = fixed.x;
@@ -216,13 +307,13 @@ export class Game {
       }
       // While the King fights, the fog gate holds the player in the courtyard.
       if (a === this.player && this.bossFightActive) {
-        const dx = x - ARENA.x;
-        const dz = z - ARENA.z;
+        const dx = x - A.x;
+        const dz = z - A.z;
         const d = Math.hypot(dx, dz);
-        const max = ARENA.radius - 1.2;
+        const max = A.radius - 1.2;
         if (d > max) {
-          x = ARENA.x + (dx / d) * max;
-          z = ARENA.z + (dz / d) * max;
+          x = A.x + (dx / d) * max;
+          z = A.z + (dz / d) * max;
         }
       }
       a.position.x = x;
@@ -230,17 +321,35 @@ export class Game {
       a.position.y = this.terrain.heightAt(x, z);
     }
 
-    // Shallow-water wading: the lake slows you, and its depths are walled off by the shore.
+    // The lake's depths are walled off: wading too deep nudges you back toward the shore.
     const p = this.player;
     if (p.position.y < WORLD.waterLevel - 1.4) {
-      // Too deep: nudge back toward the shore.
-      const dx = p.position.x - LAKE.x;
-      const dz = p.position.z - LAKE.z;
+      const L = this.layout.lake;
+      const dx = p.position.x - L.x;
+      const dz = p.position.z - L.z;
       const d = Math.hypot(dx, dz) || 1;
       p.position.x += (dx / d) * 4 * dt;
       p.position.z += (dz / d) * 4 * dt;
       p.position.y = this.terrain.heightAt(p.position.x, p.position.z);
     }
+  }
+
+  /** Enemies look a little ahead and bend their path around trees and pillars instead of pushing into them. */
+  private steerAroundObstacles(a: Actor, v: Vector3): void {
+    const speed = Math.hypot(v.x, v.z);
+    if (speed < 0.1) return;
+    const look = 1.6;
+    const px = a.position.x + (v.x / speed) * look;
+    const pz = a.position.z + (v.z / speed) * look;
+    const fixed = this.colliders.resolve(px, pz, a.radius + 0.2);
+    const ox = fixed.x - px;
+    const oz = fixed.z - pz;
+    if (Math.abs(ox) + Math.abs(oz) < 0.01) return;
+    const nx = v.x / speed + ox * 1.5;
+    const nz = v.z / speed + oz * 1.5;
+    const len = Math.hypot(nx, nz) || 1;
+    v.x = (nx / len) * speed;
+    v.z = (nz / len) * speed;
   }
 
   private resolveCombat(): void {
@@ -263,6 +372,7 @@ export class Game {
         if (this.player.lockTarget === e) this.player.lockTarget = null;
         this.gainAether(e.def.aether);
         for (const d of e.def.drops) if (this.rng() < d.chance) this.giveItem(d.id, d.count);
+        this.maybeDropMote(e);
         if (e === this.king) {
           this.kingBrain.markDead();
           this.bossDefeated = true;
@@ -291,20 +401,25 @@ export class Game {
     // Dying again before recovering the old remnant loses it for good.
     this.remnant = lost > 0 ? { position: p.position.clone(), amount: lost } : null;
     p.aether = 0;
+    this.rallyPool = 0;
+    this.killStreak = 0;
+    this.lifeMotes = [];
     this.events.emit("playerDied", { position: p.position.clone(), aetherLost: lost });
   }
 
   private respawn(): void {
     this.deathTimer = 0;
     this.resetEnemies();
-    const sanct = this.lastSanctuary === SANCTUARY.id ? { x: SANCTUARY.x, z: SANCTUARY.z - 3.5 } : START;
-    this.player.respawnAt(sanct.x, this.terrain.heightAt(sanct.x, sanct.z), sanct.z, Math.PI);
+    const S = this.layout.sanctuary;
+    const at = this.lastSanctuary === S.id ? { x: S.x + (this.start.x - S.x) * 0.5, z: S.z + (this.start.z - S.z) * 0.5 } : this.start;
+    this.player.respawnAt(at.x, this.terrain.heightAt(at.x, at.z), at.z, this.start.yaw);
     this.player.refillFlasks();
-    this.cameraYaw = Math.PI;
+    this.cameraYaw = this.start.yaw;
+    this.calmTime = 99;
     this.events.emit("playerRespawned", {});
   }
 
-  /** Thralls come back; the King returns to his throne unless he's been beaten. */
+  /** Thralls come back; the King returns to his place unless he's been beaten. */
   resetEnemies(): void {
     this.tokens.clear();
     for (const t of this.thralls) {
@@ -334,10 +449,101 @@ export class Game {
   private checkBossGate(): void {
     if (this.bossDefeated || this.kingBrain.awake || !this.player.alive) return;
     const p = this.player.position;
-    if (Math.hypot(p.x - ARENA.x, p.z - ARENA.z) < ARENA.radius - 3) {
+    const A = this.layout.arena;
+    if (Math.hypot(p.x - A.x, p.z - A.z) < A.radius - 3) {
       this.player.lockTarget = null;
       this.kingBrain.wake(this.king, this.ctx);
     }
+  }
+
+  // ---------------------------------------------------------------- healing in the world
+
+  private wireHealing(): void {
+    this.events.on("hit", (e) => {
+      const p = this.player;
+      if (e.target === p) {
+        // Taking a hit opens a short window to win health back by striking.
+        this.rallyPool = Math.min(p.vitals.maxHp, this.rallyPool + e.damage);
+        this.rallyTimer = HEALING.rallyWindow;
+        this.calmTime = 0;
+        this.killStreak = 0;
+        this.events.emit("playerHurt", { damage: e.damage });
+      } else if (e.attacker === p) {
+        if (e.critical) this.lastHitCritical.add(e.target as Enemy);
+        if (this.rallyPool > 0 && this.rallyTimer > 0 && p.alive) {
+          const amount = Math.min(this.rallyPool, e.damage * HEALING.rallyRate, p.vitals.maxHp - p.vitals.hp);
+          if (amount > 0) {
+            p.vitals.heal(amount);
+            this.rallyPool -= amount;
+            this.events.emit("healed", { amount, source: "rally" });
+          }
+        }
+      }
+    });
+    this.events.on("blocked", (e) => {
+      if (e.target === this.player) this.calmTime = 0;
+    });
+    this.events.on("enemyKilled", (e) => {
+      if (e.enemy === this.king) return;
+      this.killStreak++;
+      if (this.killStreak >= HEALING.streakKills) {
+        this.killStreak = 0;
+        const p = this.player;
+        const amount = p.vitals.maxHp * HEALING.streakHeal;
+        p.vitals.heal(amount);
+        this.events.emit("streak", { count: HEALING.streakKills });
+        this.events.emit("healed", { amount, source: "streak" });
+      }
+    });
+  }
+
+  private maybeDropMote(e: Enemy): void {
+    const critical = this.lastHitCritical.has(e);
+    const isKing = e === this.king;
+    if (!isKing && !critical && this.rng() > HEALING.moteChance) return;
+    const amount = this.player.vitals.maxHp * HEALING.moteHeal * (isKing ? 2.5 : 1);
+    const pos = e.position.clone();
+    this.lifeMotes.push({ position: pos, amount, life: HEALING.moteLife });
+    this.events.emit("lifeMoteDropped", { x: pos.x, y: pos.y, z: pos.z });
+  }
+
+  private updateHealing(dt: number): void {
+    const p = this.player;
+    this.calmTime += dt;
+    if (this.rallyTimer > 0) {
+      this.rallyTimer -= dt;
+      if (this.rallyTimer <= 0) this.rallyPool = 0;
+    }
+    this.rallyPool = Math.min(this.rallyPool, p.vitals.maxHp - p.vitals.hp);
+
+    for (let i = this.lifeMotes.length - 1; i >= 0; i--) {
+      const m = this.lifeMotes[i];
+      m.life -= dt;
+      const near = p.alive && Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z) < 1.5;
+      if (near) {
+        const amount = Math.min(m.amount, p.vitals.maxHp - p.vitals.hp);
+        p.vitals.heal(m.amount);
+        this.events.emit("lifeMoteCollected", { amount });
+        this.events.emit("healed", { amount, source: "mote" });
+        this.lifeMotes.splice(i, 1);
+      } else if (m.life <= 0) this.lifeMotes.splice(i, 1);
+    }
+
+    // Standing in the spring, or resting by a lit brazier once the fight has calmed down.
+    let source: HealingSource = null;
+    if (p.alive) {
+      const W = this.layout.wellspring;
+      if (Math.hypot(p.position.x - W.x, p.position.z - W.z) < W.radius) source = "spring";
+      else if (this.calmTime > HEALING.calmTime) {
+        for (const b of this.layout.braziers) {
+          if (this.braziersLit.has(b.id) && Math.hypot(p.position.x - b.x, p.position.z - b.z) < HEALING.brazierRadius) source = "brazier";
+        }
+      }
+    }
+    if (source && p.vitals.hp < p.vitals.maxHp) {
+      p.vitals.heal(p.vitals.maxHp * (source === "spring" ? HEALING.springRate : HEALING.brazierRate) * dt);
+    }
+    this.healingSource = source && p.vitals.hp < p.vitals.maxHp ? source : null;
   }
 
   // ---------------------------------------------------------------- actions
@@ -347,14 +553,22 @@ export class Game {
       case "sanctuary":
         this.rest(it.id);
         break;
-      case "loot":
+      case "loot": {
         this.lootTaken.add(it.id);
-        this.giveItem("pilgrims-ring", 1);
-        this.events.emit("toast", { text: "Found: Pilgrim's Ring. Equip it from the inventory." });
+        // The first satchel holds the Pilgrim's Ring; later ones hold Ember Shards.
+        if (!this.player.inventory.has("pilgrims-ring")) {
+          this.giveItem("pilgrims-ring", 1);
+          this.events.emit("toast", { text: "Found: Pilgrim's Ring. Equip it from the inventory." });
+        } else {
+          this.giveItem("ember-shard", 2);
+          this.events.emit("toast", { text: "Found 2 Ember Shards. Use them from the inventory to heal." });
+        }
+        this.events.emit("lootFound", { id: it.id });
         this.autosave("loot");
         break;
+      }
       case "lore": {
-        const stone = LORE_STONES.find((s) => s.id === it.id);
+        const stone = this.layout.loreStones.find((s) => s.id === it.id);
         if (!stone) return;
         this.readingLore = { title: stone.title, text: stone.text };
         if (!this.loreRead.has(stone.id)) {
@@ -364,7 +578,27 @@ export class Game {
         }
         break;
       }
+      case "brazier":
+        this.lightBrazier(it.id);
+        break;
+      case "rift":
+        this.advanceRequested = true;
+        this.events.emit("levelComplete", { level: this.level });
+        break;
     }
+  }
+
+  /** Light an ember brazier: a full heal, one flask charge back, and a place to recover. */
+  lightBrazier(id: string): void {
+    if (this.braziersLit.has(id)) return;
+    this.braziersLit.add(id);
+    const p = this.player;
+    const amount = p.vitals.maxHp - p.vitals.hp;
+    p.vitals.hp = p.vitals.maxHp;
+    p.flasks = Math.min(p.maxFlasks, p.flasks + 1);
+    this.events.emit("brazierLit", { id });
+    this.events.emit("healed", { amount, source: "brazier" });
+    this.autosave("brazier");
   }
 
   /** Rest at a sanctuary: heal, refill flasks, bring enemies back, save. */
@@ -376,9 +610,22 @@ export class Game {
     p.vitals.restoreAll();
     p.refillFlasks();
     p.lockTarget = null;
+    this.rallyPool = 0;
+    this.lifeMotes = [];
     this.resetEnemies();
     this.events.emit("rested", { sanctuaryId, firstTime });
     this.autosave("rest");
+  }
+
+  /** Use a consumable from the inventory menu. */
+  useItem(id: string): boolean {
+    const p = this.player;
+    if (id !== "ember-shard" || !p.alive || !p.inventory.has(id)) return false;
+    p.inventory.remove(id, 1);
+    const amount = p.vitals.maxHp * HEALING.shardHeal;
+    p.vitals.heal(amount);
+    this.events.emit("healed", { amount, source: "shard" });
+    return true;
   }
 
   canLevelUp(): boolean {
@@ -419,6 +666,11 @@ export class Game {
   private grantQuestReward(q: QuestDef): void {
     if (q.rewards.aether) this.gainAether(q.rewards.aether);
     for (const i of q.rewards.items) this.giveItem(i.id, i.count);
+    if (q.rewards.maxFlasks) {
+      this.player.maxFlasks += q.rewards.maxFlasks;
+      this.player.flasks += q.rewards.maxFlasks;
+      this.events.emit("toast", { text: `The Ember Flask can now hold ${this.player.maxFlasks} charges.` });
+    }
   }
 
   private autosave(reason: string): void {
@@ -429,9 +681,9 @@ export class Game {
 
   toSaveData(): SaveData {
     const p = this.player;
-    // Saving mid-fight or while dead puts you back at the sanctuary on load, souls-style.
+    // Saving mid-fight or while dead puts you back at the start on load, souls-style.
     const safe = p.alive && !this.bossFightActive;
-    const pos = safe ? p.position : new Vector3(START.x, this.terrain.heightAt(START.x, START.z), START.z);
+    const pos = safe ? p.position : new Vector3(this.start.x, this.terrain.heightAt(this.start.x, this.start.z), this.start.z);
     return {
       version: SAVE_VERSION,
       savedAt: Date.now(),
@@ -440,14 +692,18 @@ export class Game {
         x: pos.x,
         y: pos.y,
         z: pos.z,
-        yaw: safe ? p.yaw : START.yaw,
+        yaw: safe ? p.yaw : this.start.yaw,
         hp: safe ? p.vitals.hp : p.vitals.maxHp,
         attributes: { ...p.attributes },
         aether: p.aether,
         flasks: p.flasks,
+        maxFlasks: p.maxFlasks,
         inventory: p.inventory.toData(),
       },
       world: {
+        seed: this.layout.seed,
+        level: this.layout.level,
+        braziersLit: [...this.braziersLit],
         lastSanctuary: this.lastSanctuary,
         kindled: [...this.kindled],
         bossDefeated: this.bossDefeated,
@@ -460,6 +716,40 @@ export class Game {
     };
   }
 
+  /**
+   * Save data for the next depth: same character, a new world. Health and flasks are full,
+   * the level's progress is fresh, and the journal carries over.
+   */
+  nextLevelSave(newSeed: number): SaveData {
+    const d = this.toSaveData();
+    const journal = this.quests.journal.map((e) => ({ ...e }));
+    return {
+      ...d,
+      // hp is clamped to the maximum on load, so this always means "full".
+      player: { ...d.player, x: Number.NaN, z: Number.NaN, hp: 1e9, flasks: this.player.maxFlasks },
+      world: {
+        seed: newSeed,
+        level: this.level + 1,
+        braziersLit: [],
+        lastSanctuary: null,
+        kindled: [],
+        bossDefeated: false,
+        lootTaken: [],
+        loreRead: [],
+        remnant: null,
+        deaths: this.deaths,
+      },
+      quests: { quests: [], journal },
+    };
+  }
+
+  /** Build a game for a save: the level comes from the save's seed and depth. */
+  static fromSave(d: SaveData, terrain?: Terrain): Game {
+    const g = new Game({ seed: d.world.seed, level: d.world.level, terrain });
+    g.loadSaveData(d);
+    return g;
+  }
+
   loadSaveData(d: SaveData): void {
     this.playTime = d.playTime;
     this.kindled = new Set(d.world.kindled);
@@ -467,6 +757,7 @@ export class Game {
     this.bossDefeated = d.world.bossDefeated;
     this.lootTaken = new Set(d.world.lootTaken);
     this.loreRead = new Set(d.world.loreRead);
+    this.braziersLit = new Set(d.world.braziersLit ?? []);
     this.deaths = d.world.deaths;
     this.remnant = d.world.remnant
       ? { position: new Vector3(d.world.remnant.x, d.world.remnant.y, d.world.remnant.z), amount: d.world.remnant.amount }
@@ -479,12 +770,15 @@ export class Game {
     if (!p.inventory.has("pilgrim-longsword")) p.inventory.add("pilgrim-longsword");
     if (!p.inventory.equipped.weapon) p.inventory.equip("pilgrim-longsword");
     if (!p.inventory.has("ember-flask")) p.inventory.add("ember-flask");
-    p.respawnAt(d.player.x, this.terrain.heightAt(d.player.x, d.player.z), d.player.z, d.player.yaw);
+    p.maxFlasks = Math.max(3, d.player.maxFlasks ?? 3);
+    const placed = Number.isFinite(d.player.x) && Number.isFinite(d.player.z);
+    if (placed) p.respawnAt(d.player.x, this.terrain.heightAt(d.player.x, d.player.z), d.player.z, d.player.yaw);
+    else this.placePlayerAtStart();
     p.recalcStats(true);
     p.vitals.hp = clamp(d.player.hp, 1, p.vitals.maxHp);
     p.aether = d.player.aether;
     p.flasks = clamp(d.player.flasks, 0, p.maxFlasks);
-    this.cameraYaw = d.player.yaw;
+    this.cameraYaw = placed ? d.player.yaw : this.start.yaw;
     this.deathTimer = 0;
     this.kingBrain.reset();
     this.resetEnemies();
@@ -498,7 +792,8 @@ export class Game {
   /** Compass heading to the current objective, or null. */
   objectiveMarker(): { yaw: number; distance: number } | null {
     const cur = this.quests.currentObjective();
-    const m = cur?.objective.marker;
+    let m = cur?.objective.marker;
+    if (this.bossDefeated) m = { x: this.layout.arena.x, z: this.layout.arena.z };
     if (!m) return null;
     const p = this.player.position;
     return { yaw: yawOf(m.x - p.x, m.z - p.z), distance: Math.hypot(m.x - p.x, m.z - p.z) };

@@ -3,6 +3,8 @@ import { EventBus } from "../src/core/events";
 import { levelOf, levelUpCost, maxHpFor } from "../src/entities/Progression";
 import { Inventory } from "../src/items/Inventory";
 import { QuestManager } from "../src/quests/QuestManager";
+import { questsFor } from "../src/quests/quests";
+import { generateLayout } from "../src/world/layout";
 import { MemoryStore, SaveSystem, checksum } from "../src/save/SaveSystem";
 import { makeGame } from "./helpers";
 
@@ -101,7 +103,7 @@ describe("QuestManager", () => {
   it("advances objectives from events and pays out once", () => {
     const events = new EventBus();
     let rewards = 0;
-    const qm = new QuestManager(events, () => rewards++);
+    const qm = new QuestManager(events, questsFor(generateLayout(1)), () => rewards++);
     expect(qm.currentObjective()?.objective.id).toBe("kindle");
     events.emit("rested", { sanctuaryId: "somewhere-else", firstTime: true });
     expect(qm.isDone("crownless-throne", "kindle")).toBe(false);
@@ -110,7 +112,8 @@ describe("QuestManager", () => {
     for (let i = 0; i < 4; i++) events.emit("enemyKilled", { enemy: null as never, kind: "hollow-thrall" });
     expect(qm.currentObjective()?.objective.id).toBe("king");
     events.emit("bossDefeated", { boss: null as never, kind: "forgotten-king" });
-    expect(qm.currentObjective()).toBeNull();
+    // With the main quest done, the side quest is what's left.
+    expect(qm.currentObjective()?.quest.id).toBe("embers-in-the-dark");
     expect(rewards).toBe(1);
     events.emit("bossDefeated", { boss: null as never, kind: "forgotten-king" });
     expect(rewards).toBe(1);

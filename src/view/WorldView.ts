@@ -35,7 +35,7 @@ import {
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import type { Game } from "../core/Game";
 import { clamp, makeRng, smoothstep } from "../core/math";
-import { ARENA, CHAPEL, LAKE, LORE_STONES, PILGRIM_SATCHEL, SANCTUARY, WORLD } from "../world/layout";
+import { WORLD, type Layout } from "../world/layout";
 import { distToPath } from "../world/Terrain";
 import type { GraphicsSettings } from "../app/settings";
 
@@ -52,16 +52,24 @@ export class WorldView {
   private fogGate: Mesh;
   private satchel: Group;
   private remnant: Group;
+  private braziers: { id: string; flame: Mesh; light: PointLight; glow: Mesh }[] = [];
+  private motes: Mesh[] = [];
+  private moteGeo = new SphereGeometry(0.22, 12, 8);
+  private moteMat = new MeshBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false });
+  private springGlow!: Mesh;
+  private rift!: Group;
   private stompRing: Mesh;
   private lockMarker: Mesh;
   private runeMaterials: MeshStandardMaterial[] = [];
   private time = 0;
+  private readonly L: Layout;
 
   constructor(
     private scene: Scene,
     private game: Game,
     gfx: GraphicsSettings,
   ) {
+    this.L = game.layout;
     scene.fog = new FogExp2(FOG_COLOR, 0.0105);
     scene.background = FOG_COLOR.clone();
 
@@ -110,6 +118,9 @@ export class WorldView {
     this.fogGate = this.buildFogGate();
     this.satchel = this.buildSatchel();
     this.remnant = this.buildRemnant();
+    this.buildBraziers();
+    this.buildSpring();
+    this.buildRift();
 
     this.stompRing = new Mesh(
       new RingGeometry(0.85, 1, 48),
@@ -153,12 +164,12 @@ export class WorldView {
         positions[i * 3 + 2] = z;
         const slope = t.slopeAt(x, z);
         c.copy(grass).lerp(grassDark, rng() * 0.6);
-        const path = 1 - smoothstep(1.8, 4.5, distToPath(x, z));
+        const path = 1 - smoothstep(1.8, 4.5, distToPath(this.L.path, x, z));
         c.lerp(dirt, path * 0.85);
         if (h < WORLD.waterLevel + 0.6) c.lerp(sand, 0.7);
         c.lerp(rock, smoothstep(0.35, 0.7, slope));
         c.lerp(snow, smoothstep(22, 34, h));
-        const arena = 1 - smoothstep(ARENA.radius - 0.5, ARENA.radius + 1.5, Math.hypot(x - ARENA.x, z - ARENA.z));
+        const arena = 1 - smoothstep(this.L.arena.radius - 0.5, this.L.arena.radius + 1.5, Math.hypot(x - this.L.arena.x, z - this.L.arena.z));
         c.lerp(stone, arena);
         colors[i * 3] = c.r;
         colors[i * 3 + 1] = c.g;
@@ -194,11 +205,11 @@ export class WorldView {
 
   private buildWater(): Mesh {
     const water = new Mesh(
-      new CircleGeometry(LAKE.radius + 10, 48),
+      new CircleGeometry(this.L.lake.radius + 10, 48),
       new MeshStandardMaterial({ color: 0x24525e, roughness: 0.06, metalness: 0.35, transparent: true, opacity: 0.86 }),
     );
     water.rotation.x = -Math.PI / 2;
-    water.position.set(LAKE.x, WORLD.waterLevel, LAKE.z);
+    water.position.set(this.L.lake.x, WORLD.waterLevel, this.L.lake.z);
     water.receiveShadow = true;
     return water;
   }
@@ -311,9 +322,9 @@ export class WorldView {
     for (let tries = 0; placed < count && tries < count * 6; tries++) {
       const x = (rng() * 2 - 1) * 110;
       const z = (rng() * 2 - 1) * 110;
-      if (distToPath(x, z) < 2.5) continue;
-      if (Math.hypot(x - ARENA.x, z - ARENA.z) < ARENA.radius + 1) continue;
-      if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.radius) continue;
+      if (distToPath(this.L.path, x, z) < 2.5) continue;
+      if (Math.hypot(x - this.L.arena.x, z - this.L.arena.z) < this.L.arena.radius + 1) continue;
+      if (Math.hypot(x - this.L.lake.x, z - this.L.lake.z) < this.L.lake.radius) continue;
       if (t.slopeAt(x, z) > 0.45) continue;
       dummy.position.set(x, t.heightAt(x, z), z);
       dummy.rotation.set((rng() - 0.5) * 0.4, rng() * 6.28, (rng() - 0.5) * 0.4);
@@ -333,8 +344,8 @@ export class WorldView {
   private buildSanctuary(): { flame: Mesh; light: PointLight; embers: Points } {
     const t = this.game.terrain;
     const g = new Group();
-    const y = t.heightAt(SANCTUARY.x, SANCTUARY.z);
-    g.position.set(SANCTUARY.x, y, SANCTUARY.z);
+    const y = t.heightAt(this.L.sanctuary.x, this.L.sanctuary.z);
+    g.position.set(this.L.sanctuary.x, y, this.L.sanctuary.z);
     const stone = new MeshStandardMaterial({ color: 0x8d877c, roughness: 0.9, flatShading: true });
     const floor = new Mesh(new CylinderGeometry(4.2, 4.6, 0.3, 12), stone);
     floor.position.y = 0.05;
@@ -379,16 +390,16 @@ export class WorldView {
 
   private buildChapel(): void {
     const t = this.game.terrain;
-    const y = t.heightAt(CHAPEL.x, CHAPEL.z);
+    const y = t.heightAt(this.L.chapel.x, this.L.chapel.z);
     const stone = new MeshStandardMaterial({ color: 0x8a857c, roughness: 0.95, flatShading: true });
     const floor = new Mesh(new CylinderGeometry(9.2, 9.6, 0.4, 10), stone);
-    floor.position.set(CHAPEL.x, y, CHAPEL.z);
+    floor.position.set(this.L.chapel.x, y, this.L.chapel.z);
     floor.receiveShadow = true;
     const altar = new Mesh(new BoxGeometry(2.4, 1.1, 1.1), stone);
-    altar.position.set(CHAPEL.x - 5.5, y + 0.55, CHAPEL.z);
+    altar.position.set(this.L.chapel.x - 5.5, y + 0.55, this.L.chapel.z);
     altar.castShadow = true;
     const arch = new Mesh(new TorusGeometry(3.3, 0.45, 5, 10, Math.PI * 0.75), stone);
-    arch.position.set(CHAPEL.x + 1, y + 4.2, CHAPEL.z - 6);
+    arch.position.set(this.L.chapel.x + 1, y + 4.2, this.L.chapel.z - 6);
     arch.rotation.z = 0.25;
     arch.castShadow = true;
     this.scene.add(floor, altar, arch);
@@ -396,15 +407,15 @@ export class WorldView {
 
   private buildArena(): void {
     const floorMat = new MeshStandardMaterial({ color: 0x6e6a63, roughness: 0.9, flatShading: true });
-    const floor = new Mesh(new CylinderGeometry(ARENA.radius + 0.5, ARENA.radius + 1, 0.3, 28), floorMat);
-    floor.position.set(ARENA.x, ARENA.floorHeight - 0.12, ARENA.z);
+    const floor = new Mesh(new CylinderGeometry(this.L.arena.radius + 0.5, this.L.arena.radius + 1, 0.3, 28), floorMat);
+    floor.position.set(this.L.arena.x, this.L.arena.floorHeight - 0.12, this.L.arena.z);
     floor.receiveShadow = true;
     // Rings of broken flagstones.
     const ringMat = new MeshStandardMaterial({ color: 0x57534d, roughness: 0.95, flatShading: true });
     for (const r of [6, 12, 18]) {
       const ring = new Mesh(new RingGeometry(r - 0.25, r, 40), ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(ARENA.x, ARENA.floorHeight + 0.04, ARENA.z);
+      ring.position.set(this.L.arena.x, this.L.arena.floorHeight + 0.04, this.L.arena.z);
       ring.receiveShadow = true;
       this.scene.add(ring);
     }
@@ -418,7 +429,7 @@ export class WorldView {
     const steps = new Mesh(new BoxGeometry(5, 0.4, 4), throneMat);
     steps.position.set(0, 0.2, 0.3);
     throne.add(steps, seat, back);
-    throne.position.set(ARENA.x, ARENA.floorHeight, ARENA.z - ARENA.radius + 2.2);
+    throne.position.set(this.L.arena.x, this.L.arena.floorHeight, this.L.arena.z - this.L.arena.radius + 2.2);
     throne.traverse((o) => (o.castShadow = true));
     this.scene.add(floor, throne);
   }
@@ -426,7 +437,7 @@ export class WorldView {
   private buildLoreStones(): void {
     const t = this.game.terrain;
     const stone = new MeshStandardMaterial({ color: 0x6f6c66, roughness: 0.95, flatShading: true });
-    for (const s of LORE_STONES) {
+    for (const s of this.L.loreStones) {
       const g = new Group();
       const slab = new Mesh(new BoxGeometry(0.9, 1.9, 0.35), stone);
       slab.position.y = 0.95;
@@ -468,7 +479,7 @@ export class WorldView {
       new MeshBasicMaterial({ color: 0xdfe6ff, transparent: true, opacity: 0.35, side: DoubleSide, depthWrite: false, blending: AdditiveBlending }),
     );
     const t = this.game.terrain;
-    gate.position.set(ARENA.gate.x, t.heightAt(ARENA.gate.x, ARENA.gate.z) + 3, ARENA.gate.z - 2);
+    gate.position.set(this.L.arena.gate.x, t.heightAt(this.L.arena.gate.x, this.L.arena.gate.z) + 3, this.L.arena.gate.z - 2);
     this.scene.add(gate);
     return gate;
   }
@@ -482,9 +493,82 @@ export class WorldView {
     glint.position.y = 0.55;
     g.add(bag, glint);
     const t = this.game.terrain;
-    g.position.set(PILGRIM_SATCHEL.x, t.heightAt(PILGRIM_SATCHEL.x, PILGRIM_SATCHEL.z), PILGRIM_SATCHEL.z);
+    g.position.set(this.L.satchel.x, t.heightAt(this.L.satchel.x, this.L.satchel.z), this.L.satchel.z);
     this.scene.add(g);
     return g;
+  }
+
+  private buildBraziers(): void {
+    const t = this.game.terrain;
+    const iron = new MeshStandardMaterial({ color: 0x2e2a26, roughness: 0.6, metalness: 0.7, flatShading: true });
+    const stone = new MeshStandardMaterial({ color: 0x77726a, roughness: 0.9, flatShading: true });
+    for (const b of this.L.braziers) {
+      const g = new Group();
+      const base = new Mesh(new CylinderGeometry(0.5, 0.65, 0.35, 8), stone);
+      base.position.y = 0.17;
+      const stem = new Mesh(new CylinderGeometry(0.1, 0.14, 0.9, 6), iron);
+      stem.position.y = 0.8;
+      const bowl = new Mesh(new CylinderGeometry(0.55, 0.25, 0.4, 10, 1, true), iron);
+      bowl.position.y = 1.4;
+      for (const m of [base, stem, bowl]) m.castShadow = true;
+      const flame = new Mesh(new ConeGeometry(0.32, 0.9, 7, 1, true), new MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false }));
+      flame.position.y = 1.9;
+      const glow = new Mesh(new SphereGeometry(0.12, 6, 4), new MeshBasicMaterial({ color: 0xff5a20 }));
+      glow.position.y = 1.5;
+      const light = new PointLight(0xff9a50, 0, 16, 1.6);
+      light.position.y = 2.2;
+      g.add(base, stem, bowl, flame, glow, light);
+      g.position.set(b.x, t.heightAt(b.x, b.z), b.z);
+      this.scene.add(g);
+      this.braziers.push({ id: b.id, flame, light, glow });
+    }
+  }
+
+  private buildSpring(): void {
+    const t = this.game.terrain;
+    const w = this.L.wellspring;
+    const y = t.heightAt(w.x, w.z);
+    const water = new Mesh(
+      new CircleGeometry(w.radius + 0.6, 32),
+      new MeshStandardMaterial({ color: 0x3a8a8a, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.8, emissive: new Color(0x0a3a3a) }),
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(w.x, y + 0.35, w.z);
+    this.springGlow = new Mesh(new CircleGeometry(w.radius * 0.7, 24), new MeshBasicMaterial({ color: 0x7affd8, transparent: true, opacity: 0.25, blending: AdditiveBlending, depthWrite: false }));
+    this.springGlow.rotation.x = -Math.PI / 2;
+    this.springGlow.position.set(w.x, y + 0.37, w.z);
+    const light = new PointLight(0x6affd0, 6, 10, 2);
+    light.position.set(w.x, y + 1.2, w.z);
+    // A ring of mossy stones around the spring.
+    const stone = new MeshStandardMaterial({ color: 0x5e6a58, roughness: 1, flatShading: true });
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const r = new Mesh(new DodecahedronGeometry(0.35 + (i % 3) * 0.12, 0), stone);
+      r.position.set(w.x + Math.cos(a) * (w.radius + 0.7), y + 0.2, w.z + Math.sin(a) * (w.radius + 0.7));
+      r.castShadow = true;
+      this.scene.add(r);
+    }
+    this.scene.add(water, this.springGlow, light);
+  }
+
+  private buildRift(): void {
+    const g = new Group();
+    const A = this.L.arena;
+    const disc = new Mesh(new CircleGeometry(2.4, 40), new MeshBasicMaterial({ color: 0x120818, transparent: true, opacity: 0.95 }));
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.06;
+    const ring = new Mesh(new RingGeometry(2.3, 2.7, 48), new MeshBasicMaterial({ color: 0xb070ff, transparent: true, opacity: 0.8, blending: AdditiveBlending, side: DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    const beam = new Mesh(new CylinderGeometry(2.4, 2.4, 14, 32, 1, true), new MeshBasicMaterial({ color: 0x9a60ff, transparent: true, opacity: 0.12, blending: AdditiveBlending, side: DoubleSide, depthWrite: false }));
+    beam.position.y = 7;
+    const light = new PointLight(0xa070ff, 10, 18, 2);
+    light.position.y = 2;
+    g.add(disc, ring, beam, light);
+    g.position.set(A.x, this.game.terrain.heightAt(A.x, A.z), A.z);
+    g.visible = false;
+    this.rift = g;
+    this.scene.add(g);
   }
 
   private buildRemnant(): Group {
@@ -512,7 +596,7 @@ export class WorldView {
     this.sun.position.copy(p).addScaledVector(SUN_DIR, 80);
 
     // Sanctuary fire: a dim ember until kindled, then a living flame.
-    const lit = g.kindled.has(SANCTUARY.id);
+    const lit = g.kindled.has(this.L.sanctuary.id);
     const flicker = 0.85 + Math.sin(tm * 13) * 0.08 + Math.sin(tm * 7.3) * 0.07;
     this.sanctuaryFlame.scale.set(lit ? 1 : 0.35, (lit ? 1 : 0.3) * flicker, lit ? 1 : 0.35);
     this.sanctuaryLight.intensity = (lit ? 26 : 4) * flicker;
@@ -543,8 +627,37 @@ export class WorldView {
     gateMat.color.setHex(g.bossFightActive ? 0xffb070 : 0xdfe6ff);
     gateMat.opacity = (g.bossFightActive ? 0.55 : 0.28) + Math.sin(tm * 2.4) * 0.08;
 
-    this.satchel.visible = !g.lootTaken.has(PILGRIM_SATCHEL.id);
+    this.satchel.visible = !g.lootTaken.has(this.L.satchel.id);
     this.satchel.children[1].position.y = 0.55 + Math.sin(tm * 3) * 0.08;
+
+    // Braziers: dark until lit, then a living flame.
+    for (const b of this.braziers) {
+      const lit = g.braziersLit.has(b.id);
+      const fl = 0.85 + Math.sin(tm * 11 + b.light.id) * 0.1 + Math.sin(tm * 6.1) * 0.05;
+      b.flame.visible = lit;
+      b.flame.scale.set(1, fl, 1);
+      b.light.intensity = lit ? 14 * fl : 0;
+      (b.glow.material as MeshBasicMaterial).color.setHex(lit ? 0xffa050 : 0x401808);
+    }
+
+    // Life motes: pulsing red-gold orbs that drift up and down.
+    while (this.motes.length < g.lifeMotes.length) {
+      const m = new Mesh(this.moteGeo, this.moteMat);
+      this.scene.add(m);
+      this.motes.push(m);
+    }
+    this.motes.forEach((m, i) => {
+      const lm = g.lifeMotes[i];
+      m.visible = !!lm;
+      if (lm) {
+        m.position.set(lm.position.x, lm.position.y + 0.8 + Math.sin(tm * 3 + i) * 0.15, lm.position.z);
+        m.scale.setScalar(1 + Math.sin(tm * 6 + i) * 0.15);
+      }
+    });
+    (this.springGlow.material as MeshBasicMaterial).opacity = 0.18 + Math.sin(tm * 1.7) * 0.08;
+
+    this.rift.visible = g.bossDefeated;
+    if (this.rift.visible) this.rift.children[1].rotation.z = tm * 0.8;
 
     const r = g.remnant;
     this.remnant.visible = !!r;

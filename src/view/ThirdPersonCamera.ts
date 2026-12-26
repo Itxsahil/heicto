@@ -13,9 +13,14 @@ export class ThirdPersonCamera {
   private shake = 0;
   private readonly focus = new Vector3();
   private readonly desired = new Vector3();
-  sensitivity = 1;
+  /** Vertical look speed relative to horizontal. */
+  verticalScale = 0.8;
   invertY = false;
   shakeScale = 1;
+  /** 0 = instant, up to about 0.8 = very smooth. */
+  smoothing = 0.25;
+  private targetYaw = Math.PI;
+  private targetPitch = 0.32;
 
   constructor(readonly camera: PerspectiveCamera) {}
 
@@ -24,8 +29,8 @@ export class ThirdPersonCamera {
   }
 
   snapBehind(yaw: number): void {
-    this.yaw = yaw;
-    this.pitch = 0.32;
+    this.yaw = this.targetYaw = yaw;
+    this.pitch = this.targetPitch = 0.32;
   }
 
   update(dt: number, game: Game, lookX: number, lookY: number): void {
@@ -38,9 +43,15 @@ export class ThirdPersonCamera {
       this.yaw = dampAngle(this.yaw, toTarget, 7, dt);
       const tall = target.height > 2.5;
       this.pitch = damp(this.pitch, tall ? 0.42 : 0.28, 5, dt);
+      this.targetYaw = this.yaw;
+      this.targetPitch = this.pitch;
     } else {
-      this.yaw -= lookX * this.sensitivity;
-      this.pitch = clamp(this.pitch + lookY * this.sensitivity * (this.invertY ? -1 : 1), -0.35, 1.15);
+      // Input moves a target; the camera follows it with optional smoothing.
+      this.targetYaw -= lookX;
+      this.targetPitch = clamp(this.targetPitch + lookY * this.verticalScale * (this.invertY ? -1 : 1), -0.35, 1.15);
+      const rate = this.smoothing <= 0.01 ? 1000 : 40 * Math.pow(1 - Math.min(0.9, this.smoothing), 2) + 4;
+      this.yaw = dampAngle(this.yaw, this.targetYaw, rate, dt);
+      this.pitch = damp(this.pitch, this.targetPitch, rate, dt);
     }
     game.cameraYaw = this.yaw;
 

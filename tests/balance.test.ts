@@ -13,7 +13,7 @@ describe("boss balance", () => {
   });
 
   it("an imperfect player sometimes wins and sometimes dies", () => {
-    const results = Array.from({ length: 10 }, (_, i) => botFight(i + 1, 300, "human").won);
+    const results = Array.from({ length: 16 }, (_, i) => botFight(i + 1, 300, "human").won);
     expect(results.some((w) => w)).toBe(true);
     expect(results.some((w) => !w)).toBe(true);
   });

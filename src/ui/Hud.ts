@@ -8,6 +8,8 @@ export class Hud {
   readonly root: HTMLDivElement;
   private hpFill: HTMLDivElement;
   private hpLag: HTMLDivElement;
+  private hpRally: HTMLDivElement;
+  private healing: HTMLDivElement;
   private stFill: HTMLDivElement;
   private hpBar: HTMLDivElement;
   private stBar: HTMLDivElement;
@@ -36,10 +38,12 @@ export class Hud {
 
     this.hpFill = el("div", { class: "bar-fill hp" });
     this.hpLag = el("div", { class: "bar-lag" });
-    this.hpBar = el("div", { class: "bar" }, this.hpLag, this.hpFill);
+    this.hpRally = el("div", { class: "bar-rally" });
+    this.hpBar = el("div", { class: "bar" }, this.hpLag, this.hpRally, this.hpFill);
     this.stFill = el("div", { class: "bar-fill st" });
     this.stBar = el("div", { class: "bar" }, this.stFill);
-    this.root.append(el("div", { class: "vitals" }, this.hpBar, this.stBar));
+    this.healing = el("div", { class: "healing" });
+    this.root.append(el("div", { class: "vitals" }, this.hpBar, this.stBar, this.healing));
 
     this.compassStrip = el("div", { class: "compass-strip" });
     for (const [label, yaw] of [["N", Math.PI], ["E", Math.PI / 2], ["S", 0], ["W", -Math.PI / 2]] as const) {
@@ -117,6 +121,11 @@ export class Hud {
     this.lagHp = hp > this.lagHp ? hp : Math.max(hp, this.lagHp - dt * 0.35);
     this.hpFill.style.width = `${hp * 100}%`;
     this.hpLag.style.width = `${this.lagHp * 100}%`;
+    // Health you can still win back by hitting an enemy.
+    this.hpRally.style.left = `${hp * 100}%`;
+    this.hpRally.style.width = `${(game.rallyPool / v.maxHp) * 100}%`;
+    this.hpRally.style.opacity = game.rallyTimer > 0 ? "1" : "0";
+    this.healing.textContent = game.healingSource === "spring" ? "The spring mends you" : game.healingSource === "brazier" ? "The brazier's warmth mends you" : "";
     this.stFill.style.width = `${(v.stamina / v.maxStamina) * 100}%`;
     this.stFill.classList.toggle("empty", v.stamina <= 0.5);
 

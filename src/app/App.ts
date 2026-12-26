@@ -10,8 +10,8 @@ import { Hud } from "../ui/Hud";
 import { Menus, type Screen } from "../ui/Menus";
 import { el } from "../ui/dom";
 import { SceneView } from "../view/SceneView";
-import { ARENA, CHAPEL, SANCTUARY, WORLD } from "../world/layout";
-import { GRAPHICS, isTouchDevice, loadSettings, saveSettings, type Settings } from "./settings";
+import { WORLD, ordinal, randomSeed } from "../world/layout";
+import { GRAPHICS, LOOK, isTouchDevice, loadSettings, saveSettings, type Settings } from "./settings";
 
 const STEP = 1 / 60;
 
@@ -127,13 +127,11 @@ export class App {
     for (const u of this.unsub) u();
     this.unsub = [];
     this.view?.dispose();
-    this.game = new Game();
-    if (data) this.game.loadSaveData(data);
+    // Every new journey gets its own randomly generated world.
+    this.game = data ? Game.fromSave(data) : new Game({ seed: randomSeed() });
     this.game.onAutosave = (reason) => this.autosave(reason);
     this.view = new SceneView(this.canvas, this.game, GRAPHICS[this.settings.graphics]);
-    this.view.cam.sensitivity = this.settings.cameraSensitivity;
-    this.view.cam.invertY = this.settings.invertY;
-    this.view.cam.shakeScale = this.settings.cameraShake ? 1 : 0;
+    this.applyCameraSettings();
     this.resize();
     this.wireEvents(this.game);
     this.prevPlayerState = "";
@@ -204,13 +202,22 @@ export class App {
     saveSettings(s);
     this.audio.setVolumes(s.masterVolume, s.musicVolume, s.sfxVolume);
     document.documentElement.style.setProperty("--text-scale", String(s.textScale));
+    this.applyCameraSettings();
+    this.updateTouchVisibility();
+  }
+
+  private applyCameraSettings(): void {
+    const s = this.settings;
+    this.input.mouseScale = LOOK.mouse * s.mouseSensitivity;
+    this.input.padLookSpeed = LOOK.gamepad * s.gamepadSensitivity;
+    this.input.padCurve = LOOK.gamepadCurve;
+    this.touch.sensitivity = LOOK.touch * s.touchSensitivity;
     if (this.view) {
-      this.view.cam.sensitivity = s.cameraSensitivity;
+      this.view.cam.verticalScale = s.verticalSensitivity;
       this.view.cam.invertY = s.invertY;
+      this.view.cam.smoothing = s.lookSmoothing;
       this.view.cam.shakeScale = s.cameraShake ? 1 : 0;
     }
-    this.touch.sensitivity = 0.006 * s.cameraSensitivity;
-    this.updateTouchVisibility();
   }
 
   private updateTouchVisibility(): void {
@@ -236,6 +243,31 @@ export class App {
       if (e.actor === game.king && game.king.attack.move?.shape === "circle") a.stomp(e.actor.position);
     }));
     on(ev.on("hit", (e) => a.hit(e.position, e.critical)));
+    on(ev.on("hit", (e) => {
+      if (e.target === game.player) a.playerHurt(e.target.position, e.damage > 60);
+      else if (e.target.alive) a.enemyHurt(e.target.position, e.target === game.king);
+    }));
+    on(ev.on("enemyKilled", (e) => (e.enemy === game.king ? a.bossDeath(e.enemy.position) : a.enemyDeath(e.enemy.position))));
+    on(ev.on("playerRespawned", () => {
+      a.respawn();
+      this.hud.showBanner("You Rise Again", "info", 2.5);
+    }));
+    on(ev.on("lifeMoteCollected", (e) => {
+      a.lifeMote();
+      if (e.amount > 1) this.hud.toast(`Life mote: +${Math.round(e.amount)} health`);
+    }));
+    on(ev.on("healed", (e) => {
+      if (e.source === "rally" || e.source === "shard") a.healShimmer();
+    }));
+    on(ev.on("brazierLit", (e) => {
+      const b = game.layout.braziers.find((x) => x.id === e.id);
+      if (b) a.brazierLight({ x: b.x, y: game.terrain.heightAt(b.x, b.z), z: b.z });
+      this.hud.toast("The brazier blazes. Wounds mended, one flask charge restored. Rest beside it to heal.");
+    }));
+    on(ev.on("streak", (e) => {
+      a.streak();
+      this.hud.toast(`Unbroken: ${e.count} foes without a scratch. Health restored.`);
+    }));
     on(ev.on("hit", (e) => {
       if (e.critical) this.hud.toast("Critical!");
     }));
@@ -286,6 +318,17 @@ export class App {
         if (this.game === game && this.screen === null) this.open("victory");
       }, 5500);
     }));
+    on(ev.on("levelComplete", (e) => {
+      a.levelTransition();
+      this.hud.showBanner(`The ${ordinal(e.level + 1)} Depth`, "info", 3);
+      // Give the sound and banner a moment, then build the new world.
+      setTimeout(() => {
+        if (this.game !== game) return;
+        this.startGame(game.nextLevelSave(randomSeed()));
+        this.autosave("level");
+        this.hud.toast(`A new world: the ${ordinal(e.level + 1)} Depth. Enemies here are stronger.`);
+      }, 1800);
+    }));
     on(ev.on("playerDied", () => {
       a.death();
       this.hud.showBanner("You Have Fallen", "death", 3.4);
@@ -294,7 +337,11 @@ export class App {
   }
 
   private surfaceAt(x: number, y: number, z: number): "grass" | "stone" | "water" {
+    const L = this.game?.layout;
+    if (!L) return "grass";
+    const { arena: ARENA, sanctuary: SANCTUARY, chapel: CHAPEL } = L;
     if (y < WORLD.waterLevel + 0.05) return "water";
+    if (Math.hypot(x - L.wellspring.x, z - L.wellspring.z) < L.wellspring.radius) return "water";
     if (Math.hypot(x - ARENA.x, z - ARENA.z) < ARENA.radius + 0.5) return "stone";
     if (Math.hypot(x - SANCTUARY.x, z - SANCTUARY.z) < 4.5) return "stone";
     if (Math.hypot(x - CHAPEL.x, z - CHAPEL.z) < 9.5) return "stone";
@@ -342,6 +389,7 @@ export class App {
       // Dodge has no event of its own; catch the state change here for its sound.
       if (game.player.state === "dodge" && this.prevPlayerState !== "dodge") this.audio.dodge(game.player.position);
       this.prevPlayerState = game.player.state;
+      if (this.screen === null) this.updateAmbience(game, dt);
 
       const look = this.screen === null ? input : { lookX: 0, lookY: 0 };
       this.view.render(dt, look.lookX, look.lookY);
@@ -349,6 +397,65 @@ export class App {
       this.hud.update(game, dt, isTouchDevice() ? "[Use]" : this.usingPad ? "[A]" : "[E]");
     }
     this.updateMusic(dt);
+  }
+
+  private ambience = { heart: 0, crackle: 0, bubble: 0, bird: 6, heal: 0, locked: false, breathless: false };
+
+  /** Small sounds that make the world feel alive and tell you how you're doing. */
+  private updateAmbience(game: Game, dt: number): void {
+    const a = this.audio;
+    const amb = this.ambience;
+    const p = game.player;
+    const L = game.layout;
+
+    // Heartbeat when close to death.
+    amb.heart -= dt;
+    if (p.alive && p.vitals.hp < p.vitals.maxHp * 0.25 && amb.heart <= 0) {
+      a.heartbeat();
+      amb.heart = 0.6 + (p.vitals.hp / p.vitals.maxHp) * 2;
+    }
+    // Out of breath when stamina runs dry.
+    const breathless = p.vitals.stamina <= 0.5;
+    if (breathless && !amb.breathless) a.outOfBreath();
+    amb.breathless = breathless;
+    // Lock-on click.
+    const locked = !!p.lockTarget;
+    if (locked && !amb.locked) a.lockOn();
+    amb.locked = locked;
+
+    // Fire crackles near lit flames.
+    amb.crackle -= dt;
+    if (amb.crackle <= 0) {
+      amb.crackle = 0.08 + Math.random() * 0.25;
+      const flames = L.braziers.filter((b) => game.braziersLit.has(b.id)).map((b) => ({ x: b.x, z: b.z }));
+      if (game.kindled.has(L.sanctuary.id)) flames.push({ x: L.sanctuary.x, z: L.sanctuary.z });
+      for (const f of flames) {
+        if (Math.hypot(p.position.x - f.x, p.position.z - f.z) < 14) a.crackle({ x: f.x, y: game.terrain.heightAt(f.x, f.z) + 1, z: f.z });
+      }
+    }
+    // Bubbles from the healing spring.
+    amb.bubble -= dt;
+    const w = L.wellspring;
+    if (amb.bubble <= 0) {
+      amb.bubble = 0.3 + Math.random() * 0.9;
+      if (Math.hypot(p.position.x - w.x, p.position.z - w.z) < 12) a.bubble({ x: w.x, y: game.terrain.heightAt(w.x, w.z), z: w.z });
+    }
+    // A shimmer every so often while healing over time.
+    amb.heal -= dt;
+    if (game.healingSource && amb.heal <= 0) {
+      a.healShimmer();
+      amb.heal = 1.4;
+    }
+    // Birds and owls somewhere in the forest, away from the courtyard.
+    amb.bird -= dt;
+    if (amb.bird <= 0) {
+      amb.bird = 7 + Math.random() * 14;
+      if (!game.bossFightActive) {
+        const ang = Math.random() * Math.PI * 2;
+        const d = 15 + Math.random() * 25;
+        a.birdCall({ x: p.position.x + Math.cos(ang) * d, y: p.position.y + 6, z: p.position.z + Math.sin(ang) * d });
+      }
+    }
   }
 
   private updateMusic(dt: number): void {
@@ -361,7 +468,7 @@ export class App {
     if (!g) mood = "title";
     else if (!g.player.alive) mood = "silent";
     else if (g.bossFightActive) mood = g.king.phase === 2 ? "boss2" : "boss";
-    else if (g.kindled.has(SANCTUARY.id) && Math.hypot(g.player.position.x - SANCTUARY.x, g.player.position.z - SANCTUARY.z) < 14) mood = "sanctuary";
+    else if (g.kindled.has(g.layout.sanctuary.id) && Math.hypot(g.player.position.x - g.layout.sanctuary.x, g.player.position.z - g.layout.sanctuary.z) < 14) mood = "sanctuary";
     else mood = "explore";
     if (this.audio.ctx) this.music.setMood(mood);
     this.audio.setWind(g && g.player.position.y > 8 ? 1.8 : 1);

@@ -1,5 +1,5 @@
 import type { EventBus, GameEvents } from "../core/events";
-import { QUESTS, type ObjectiveDef, type QuestDef } from "./quests";
+import type { ObjectiveDef, QuestDef } from "./quests";
 
 export interface QuestProgress {
   questId: string;
@@ -26,10 +26,11 @@ export class QuestManager {
 
   constructor(
     private events: EventBus,
+    readonly defs: QuestDef[],
     private grantReward: (quest: QuestDef) => void,
   ) {
-    for (const q of QUESTS) this.quests.set(q.id, { questId: q.id, progress: {}, completed: false });
-    const watched = new Set(QUESTS.flatMap((q) => q.objectives.map((o) => o.on)));
+    for (const q of defs) this.quests.set(q.id, { questId: q.id, progress: {}, completed: false });
+    const watched = new Set(defs.flatMap((q) => q.objectives.map((o) => o.on)));
     for (const type of watched) {
       this.unsubscribers.push(events.on(type, (payload) => this.handle(type, payload)));
     }
@@ -40,7 +41,7 @@ export class QuestManager {
   }
 
   def(id: string): QuestDef {
-    const q = QUESTS.find((d) => d.id === id);
+    const q = this.defs.find((d) => d.id === id);
     if (!q) throw new Error(`Unknown quest ${id}`);
     return q;
   }
@@ -53,7 +54,7 @@ export class QuestManager {
 
   /** The first unfinished required objective of the first unfinished main quest. */
   currentObjective(): { quest: QuestDef; objective: ObjectiveDef; progress: number } | null {
-    for (const quest of QUESTS) {
+    for (const quest of this.defs) {
       const p = this.quests.get(quest.id);
       if (!p || p.completed) continue;
       for (const o of quest.objectives) {
@@ -66,7 +67,7 @@ export class QuestManager {
   }
 
   private handle<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void {
-    for (const quest of QUESTS) {
+    for (const quest of this.defs) {
       const p = this.quests.get(quest.id);
       if (!p || p.completed) continue;
       let changed = false;

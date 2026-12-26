@@ -94,6 +94,20 @@ body,
   background: rgba(255, 220, 160, 0.7);
 }
 
+.bar-rally {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(240, 140, 60, 0.85);
+  transition: opacity 0.4s;
+}
+
+.healing {
+  font-size: 0.8rem;
+  color: #9fe0a8;
+  min-height: 1em;
+}
+
 .bar-fill.hp {
   background: linear-gradient(#b8312a, #7d1914);
 }
@@ -828,4 +842,17 @@ body,
   left: max(14px, env(safe-area-inset-left));
   width: 54px;
   height: 54px;
+}
+
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.setting-value {
+  min-width: 3.6em;
+  text-align: right;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
 }

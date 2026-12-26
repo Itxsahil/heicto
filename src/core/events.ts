@@ -27,6 +27,14 @@ export interface GameEvents {
   remnantRecovered: { amount: number };
   flaskUsed: Record<string, never>;
   loreRead: { id: string };
+  lootFound: { id: string };
+  brazierLit: { id: string };
+  lifeMoteDropped: { x: number; y: number; z: number };
+  lifeMoteCollected: { amount: number };
+  healed: { amount: number; source: "flask" | "mote" | "rally" | "brazier" | "spring" | "streak" | "shard" };
+  streak: { count: number };
+  levelComplete: { level: number };
+  playerHurt: { damage: number };
   questUpdated: { questId: string; objectiveId: string };
   questCompleted: { questId: string };
   levelUp: { level: number; attribute: string };
