@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [sync0]
+  pull_request:
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm typecheck
+      - run: pnpm test:coverage
+      - run: pnpm build
+      - run: pnpm size
+      - run: pnpm lint:pkg
+      - name: Process kill test (200 runs)
+        run: if [ -d test/kill ]; then pnpm test:kill; else echo "no kill test yet"; fi

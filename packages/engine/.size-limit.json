@@ -1,0 +1,5 @@
+[
+  { "name": "core (ESM, minified + compressed)", "path": "dist/index.js", "import": "*", "limit": "15 kB" },
+  { "name": "store-sqlite", "path": "dist/store-sqlite/index.js", "import": "*", "limit": "4 kB" },
+  { "name": "store-memory", "path": "dist/store-memory/index.js", "import": "*", "limit": "3 kB" }
+]
