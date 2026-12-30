@@ -64,7 +64,11 @@ describe(`process kill (${RUNS} runs)`, () => {
           const raw = hasMeta
             ? (db.prepare('SELECT value FROM _sync_meta WHERE key = ?').get(backfillKey) as { value: string } | undefined)
             : undefined;
-          const rows = db.prepare('SELECT id, title, marker FROM items').all() as Array<{ id: string; marker: number }>;
+          // A kill can land after the file exists but before the child created its table.
+          const hasItems = db.prepare("SELECT name FROM sqlite_master WHERE name = 'items'").get();
+          const rows = hasItems
+            ? (db.prepare('SELECT id, title, marker FROM items').all() as Array<{ id: string; marker: number }>)
+            : [];
           const ids = new Set(rows.map((r) => r.id));
           if (!finished && rows.length > 0 && rows.length < N) killedMidway++;
           if (raw) {
