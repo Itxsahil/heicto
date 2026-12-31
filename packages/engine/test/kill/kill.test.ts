@@ -58,7 +58,9 @@ describe(`process kill (${RUNS} runs)`, () => {
       for (let k = 0; k < kills; k++) {
         const { finished } = await runChild(dbPath, 30 + Math.floor(rnd() * 400));
         if (!existsSync(dbPath)) continue; // killed before the database was created
-        const db = new Database(dbPath, { readonly: true });
+        // Open read-write, as a restarted app would: a kill before WAL is on can
+        // leave a hot rollback journal that only a writable connection can roll back.
+        const db = new Database(dbPath);
         try {
           const hasMeta = db.prepare("SELECT name FROM sqlite_master WHERE name = '_sync_meta'").get();
           const raw = hasMeta
