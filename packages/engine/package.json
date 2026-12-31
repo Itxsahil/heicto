@@ -1,0 +1,82 @@
+{
+  "name": "sync0",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Offline-first sync engine: keeps a local store in step with any backend (placeholder name).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./store-memory": {
+      "import": "./dist/store-memory/index.js",
+      "require": "./dist/store-memory/index.cjs"
+    },
+    "./store-sqlite": {
+      "import": "./dist/store-sqlite/index.js",
+      "require": "./dist/store-sqlite/index.cjs"
+    },
+    "./kv": {
+      "import": "./dist/kv/index.js",
+      "require": "./dist/kv/index.cjs"
+    },
+    "./testing": {
+      "import": "./dist/testing/index.js",
+      "require": "./dist/testing/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "size": "size-limit",
+    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm size && pnpm lint:pkg",
+    "test:kill": "KILL_RUNS=${KILL_RUNS:-200} vitest run test/kill",
+    "lint:pkg": "publint && attw --pack . --profile node16",
+    "test:fuzz": "FUZZ_SEEDS=${FUZZ_SEEDS:-500} vitest run test/fuzz.test.ts"
+  },
+  "peerDependencies": {
+    "@react-native-community/netinfo": ">=11",
+    "expo-sqlite": ">=14",
+    "react-native": ">=0.74"
+  },
+  "peerDependenciesMeta": {
+    "expo-sqlite": {
+      "optional": true
+    },
+    "@react-native-community/netinfo": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.6",
+    "@size-limit/preset-small-lib": "14.3.0",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
+    "better-sqlite3": "13.2.0",
+    "publint": "0.3.25",
+    "size-limit": "14.3.0",
+    "tsup": "9.0.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
