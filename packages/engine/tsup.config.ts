@@ -6,6 +6,7 @@ export default defineConfig({
     'store-memory/index': 'src/store-memory/index.ts',
     'store-sqlite/index': 'src/store-sqlite/index.ts',
     'kv/index': 'src/kv/index.ts',
+    'react-native/index': 'src/react-native/index.ts',
     'testing/index': 'src/testing/index.ts',
   },
   format: ['esm', 'cjs'],

@@ -26,6 +26,10 @@
       "import": "./dist/kv/index.js",
       "require": "./dist/kv/index.cjs"
     },
+    "./react-native": {
+      "import": "./dist/react-native/index.js",
+      "require": "./dist/react-native/index.cjs"
+    },
     "./testing": {
       "import": "./dist/testing/index.js",
       "require": "./dist/testing/index.cjs"
