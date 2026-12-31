@@ -1,5 +1,5 @@
 {
-  "name": "the-engine",
+  "name": "sync0",
   "version": "0.0.0",
   "private": true,
   "description": "Offline-first sync engine: keeps a local store in step with any backend (placeholder name).",
