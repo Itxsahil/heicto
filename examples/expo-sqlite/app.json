@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "sync0 example",
+    "slug": "sync0-example",
+    "version": "0.0.0",
+    "orientation": "portrait",
+    "plugins": ["expo-sqlite"]
+  }
+}
