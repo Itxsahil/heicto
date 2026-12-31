@@ -2,7 +2,7 @@ import { StatusBar } from 'expo-status-bar';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import { Button, FlatList, SafeAreaView, StyleSheet, Text, View } from 'react-native';
-import type { Progress, Status, SyncEngine } from 'the-engine';
+import type { Progress, Status, SyncEngine } from 'sync0';
 import { createEngine, demoServer, saveTimings } from './sync';
 
 type Todo = { id: string; title: string; done: number };

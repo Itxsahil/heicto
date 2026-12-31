@@ -1,10 +1,10 @@
 import NetInfo from '@react-native-community/netinfo';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { AppState } from 'react-native';
-import { createSyncEngine, defineCollection, type SyncEngine } from 'the-engine';
-import { appStateEvents, netInfoStatus } from 'the-engine/react-native';
-import { expoSqliteDriver, sqliteStore } from 'the-engine/store-sqlite';
-import { MockServer, type MockItem } from 'the-engine/testing';
+import { createSyncEngine, defineCollection, type SyncEngine } from 'sync0';
+import { appStateEvents, netInfoStatus } from 'sync0/react-native';
+import { expoSqliteDriver, sqliteStore } from 'sync0/store-sqlite';
+import { MockServer, type MockItem } from 'sync0/testing';
 
 /**
  * Demo backend: an in-app mock server with 2,000 items, so the example runs

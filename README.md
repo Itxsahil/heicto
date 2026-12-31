@@ -4,8 +4,8 @@ Offline-first sync engine for React Native, Expo, web and Node. It keeps a
 local database in step with any backend that meets a small server contract,
 so apps work offline and stay fresh without hand-written sync loops.
 
-The npm name isn't chosen yet; the package is called `the-engine` as a
-placeholder (rename it in `packages/engine/package.json` and the imports).
+The npm package is named `sync0`, with subpath entries such as
+`sync0/store-sqlite`. It isn't published to npm yet.
 
 **Status: milestone 0.1, core pull.** Pull only: backfill and delta, one
 priority queue, cursors saved in the same transaction as their page, memory
@@ -20,11 +20,11 @@ packages/engine/
   src/
     core/          types, errors, queue, cursors, collections, pipeline, strategies, engine
     util/          signals, backoff, mutex, emitter, hashing (no runtime deps)
-    store-memory/  the-engine/store-memory
-    store-sqlite/  the-engine/store-sqlite (driver interface, expo-sqlite, better-sqlite3)
-    kv/            the-engine/kv (memory, MMKV, AsyncStorage, localStorage)
-    react-native/  the-engine/react-native (NetInfo, AppState)
-    testing/       the-engine/testing (mock server, invariant helpers)
+    store-memory/  sync0/store-memory
+    store-sqlite/  sync0/store-sqlite (driver interface, expo-sqlite, better-sqlite3)
+    kv/            sync0/kv (memory, MMKV, AsyncStorage, localStorage)
+    react-native/  sync0/react-native (NetInfo, AppState)
+    testing/       sync0/testing (mock server, invariant helpers)
   test/            unit, conformance, scenario, fuzz and process-kill tests
 examples/expo-sqlite/   smallest app that syncs one collection
 ```
@@ -32,9 +32,9 @@ examples/expo-sqlite/   smallest app that syncs one collection
 ## Use
 
 ```ts
-import { createSyncEngine, defineCollection } from 'the-engine';
-import { expoSqliteDriver, sqliteStore } from 'the-engine/store-sqlite';
-import { appStateEvents, netInfoStatus } from 'the-engine/react-native';
+import { createSyncEngine, defineCollection } from 'sync0';
+import { expoSqliteDriver, sqliteStore } from 'sync0/store-sqlite';
+import { appStateEvents, netInfoStatus } from 'sync0/react-native';
 
 const orders = defineCollection<Order>({
   name: 'orders',
